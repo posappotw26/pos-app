@@ -24,7 +24,7 @@
 
 ### A. Keamanan PIN Owner (Berlaku di Login, Super PIN, & Konfirmasi Hapus/Void)
 
-- PIN 4 digit wajib disimpan dalam bentuk _hash_ (bukan teks polos) di Supabase dan SQLite.
+- PIN Owner **6 digit** dan PIN Karyawan **4 digit** wajib disimpan dalam bentuk _hash_ (bukan teks polos) di Supabase dan SQLite.
 - **Aturan Percobaan & _Progressive Cooldown_:**
   - Maksimal **3 kali** percobaan salah (gagal ke-1 dan ke-2 masih bisa langsung mencoba).
   - Pada kegagalan **ke-3**, sistem memicu jeda (_cooldown_) **15 detik**.
@@ -48,7 +48,7 @@
 
 1. **Baru Install (SQLite Kosong):**
    - Wajib **Online** (jika offline, tolak dengan pesan butuh koneksi internet).
-   - **Akun Baru:** Verifikasi Google → Halaman **Buat PIN (4 digit) & Konfirmasi** → Simpan profil & _hash_ PIN ke Supabase + SQLite → Langsung masuk **Dashboard (Tab Home)**.
+   - **Akun Baru:** Verifikasi Google → Halaman **Buat PIN (6 digit) & Konfirmasi** → Simpan profil & _hash_ PIN ke Supabase + SQLite → Langsung masuk **Dashboard (Tab Home)**.
    - **Akun Lama (Ganti HP):** Verifikasi Google → Tarik (_sync_) profil, _hash_ PIN, dan seluruh data toko ke SQLite → **Dashboard**.
    - **Akun Lama Terputus:** Jika sebelumnya sempat daftar tapi belum selesai buat PIN, arahkan kembali ke halaman Buat PIN.
 2. **Akun Tersimpan (Login via PIN):**
@@ -124,7 +124,7 @@ Jika Owner baru belum memiliki Brand dan Cabang:
   - **Logout (di Tab Akun):** Keluar sepenuhnya dari cabang dan kembali ke Halaman Masuk.
 - **Mode Owner:**
   - **Di HP Owner sendiri:** Pilih Brand & Cabang di Header → buka tab Mesin Kasir → **langsung terbuka dan siap transaksi** tanpa layar blur/PIN. Tersedia tombol _toggle_ sederhana **Mulai / Akhiri Shift** di pojok atas jika Owner ingin memisahkan laporan per shift.
-  - **Di HP Kasir Cabang (Super PIN):** Saat layar kasir blur, Owner tinggal _slide_ dan masukkan **PIN Owner (Super PIN)** untuk membuka akses kasir di cabang mana pun.
+  - **Di HP Kasir Cabang (Super PIN):** Saat layar kasir blur, Owner tinggal _slide_ dan masukkan **PIN Owner 6 digit (Super PIN)**. Karyawan memasukkan **PIN pribadi 4 digit**. Keypad shift menerima kedua panjang tersebut.
 
 ---
 
@@ -155,8 +155,8 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
     1. Klik **Hapus** → muncul dialog konfirmasi awal (_"Anda yakin ingin menghapus?"_).
     2. Jika klik **Yakin**, muncul **Card Warning** berisi daftar peringatan wajib (pastikan semua perangkat kasir sudah _logout_, tidak ada transaksi/pembayaran berjalan, dan seluruh data _offline_ sudah tersinkron).
     3. **Input Verifikasi:**
-       - _Hapus Brand:_ Wajib mengetik **Nama Brand** + **PIN Owner (4 digit)**.
-       - _Hapus Cabang:_ Menampilkan info Brand & Alamat lengkap, wajib mengetik **Nama/Label Cabang** + **PIN Owner (4 digit)**.
+       - _Hapus Brand:_ Wajib mengetik **Nama Brand** + **PIN Owner (6 digit)**.
+       - _Hapus Cabang:_ Menampilkan info Brand & Alamat lengkap, wajib mengetik **Nama/Label Cabang** + **PIN Owner (6 digit)**.
   - **Penanganan Cabang Aktif & Brand Terakhir:** Jika cabang aktif di Header dihapus, Header otomatis berpindah ke cabang lain yang tersedia. Jika Brand terakhir dihapus (sisa 0), Home otomatis kembali ke kondisi **Empty State**.
 
 ### B. Kelola Produk
@@ -196,11 +196,11 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 
 - **Akses:** Mengikuti **Cabang aktif di Header Layer 2**.
 - **Toggle Metode Bayar:** Aktif/nonaktifkan metode pembayaran **Tunai** dan **QRIS** untuk cabang tersebut.
-- **Setup QRIS Statis → Dinamis (Lokal — Gratis / 0 Biaya Admin):**
+- **Setup QRIS Statis (Lokal — Gratis / 0 Biaya Admin):**
   - Owner mengunggah gambar (dari galeri) atau _scan_ langsung **QRIS Statis Merchant** milik cabang (mendukung semua QRIS Merchant resmi dari **Bank** maupun **E-Wallet**).
   - **Validasi Otomatis QRIS Merchant:** Aplikasi memverifikasi _payload_ EMVCo standar (`000201`, tag _Merchant Account Information_, mata uang Rupiah `5303360`, kode negara `5802ID`, dan validasi CRC16). Jika Owner mengunggah QR pribadi (_QR Minta_) atau QR non-merchant, sistem otomatis menolak dengan pesan peringatan.
   - **Preview Nama Merchant:** Menampilkan nama merchant yang terbaca dari kode QRIS (misal: _"Terdeteksi: WARUNG KOPI SURABAYA"_) agar Owner yakin tidak salah unggah.
-  - **Tombol Test QRIS:** Memunculkan simulasi QRIS Dinamis senilai **Rp 1.000** agar Owner dapat langsung mengetes _scan_ dari HP sendiri.
+  - **Tombol Test QRIS:** Memunculkan **QRIS Statis** untuk uji coba _scan_ senilai **Rp 1.000** (nominal diinput manual oleh pelanggan) agar Owner dapat langsung mengetes dari HP sendiri.
   - **Catatan Informasi:** Menjelaskan bahwa metode ini gratis (0 biaya admin) dan konfirmasi status lunas dilakukan secara manual oleh kasir.
 
 ### F. Pengaturan Struk & Cetak
@@ -251,7 +251,7 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 
 - **Kartu Profil:** Foto Profil (dapat diedit & dikompres), Nama Pengguna (dapat diedit), dan Email Google (_read-only_).
 - **Keamanan & Sinkronisasi:**
-  - **Ubah PIN Owner:** Input PIN lama → buat PIN baru (4 digit) & konfirmasi.
+  - **Ubah PIN Owner:** Input PIN lama → buat PIN baru (6 digit) & konfirmasi.
   - **Status Sinkronisasi Data:** Menampilkan status koneksi, waktu terakhir sinkron, jumlah data mengantre (_pending sync_), dan tombol **"Sinkronkan Sekarang"**.
 - **Perangkat & Tampilan:** Pintasan **Pengaturan Printer Bluetooth** dan **Tema Aplikasi** (_Terang, Gelap, Ikuti Sistem_).
 - **Bantuan & Informasi:** **Hubungi Customer Service** (WhatsApp/Email), **Syarat & Ketentuan (_Terms of Service_)**, **Kebijakan Privasi (_Privacy Policy_)**, dan **Versi Aplikasi**.
@@ -286,9 +286,9 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 ### C. Alur Pembayaran & Layar Sukses
 
 - **Tunai (100% Offline):** Klik **Bayar** → muncul _Bottom Sheet_/halaman input **Uang Diterima** (dilengkapi tombol nominal cepat: _Uang Pas_, _Rp 50.000_, _Rp 100.000_) dan hitung **Kembalian** otomatis → klik **Selesaikan Pembayaran**.
-- **QRIS Dinamis (Convert Lokal — Wajib Online):**
-  - Opsi QRIS hanya aktif jika perangkat **Online** dan cabang sudah mengatur QRIS Merchant di **Pengaturan Pembayaran**.
-  - Aplikasi menyisipkan nominal total struk ke _payload_ EMVCo QRIS Statis cabang (hitung ulang CRC16) dan menampilkan QR dinamis besar agar pelanggan tidak perlu mengetik nominal.
+- **QRIS Statis (Offline — Nominal Diinput Pelanggan):**
+  - Opsi QRIS aktif selama cabang sudah mengatur QRIS Merchant di **Pengaturan Pembayaran** (tidak butuh internet).
+  - Aplikasi menampilkan QR merchant statis apa adanya; pelanggan memasukkan nominal total struk di aplikasi pembayaran.
   - Kasir memverifikasi uang masuk (via aplikasi merchant / _soundbox_ / bukti pelanggan) lalu menekan **"Konfirmasi Lunas"**.
 - **Layar Pembayaran Berhasil:** Menampilkan status sukses, total bayar & kembalian (jika tunai), serta 3 tombol aksi:
   1. **Cetak Struk** (ke printer Bluetooth).
@@ -301,7 +301,7 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 - **Pembatasan Mirror:** Sinkronisasi tampilan (_mirroring_) hanya aktif mulai saat HP Kasir masuk ke halaman **Detail Pesanan** hingga **pembayaran selesai**:
   1. _Saat kasir memilih produk:_ Layar Pelanggan menampilkan layar _standby_ (Nama Brand & _"Selamat Datang"_).
   2. _Saat kasir masuk Detail Pesanan:_ Layar Pelanggan otomatis menampilkan rincian pesanan & total harga secara _real-time_.
-  3. _Saat kasir memilih QRIS:_ Layar Pelanggan otomatis menampilkan **QRIS Dinamis** ukuran besar untuk di-scan pelanggan.
+  3. _Saat kasir memilih QRIS:_ Layar Pelanggan otomatis menampilkan **QRIS Statis** ukuran besar beserta nominal yang harus dimasukkan pelanggan.
   4. _Saat pembayaran lunas:_ Layar Pelanggan menampilkan _"Pembayaran Berhasil, Terima Kasih!"_ beberapa detik lalu kembali ke layar _standby_.
 
 ---
