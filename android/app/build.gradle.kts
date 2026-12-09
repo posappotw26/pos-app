@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.pos_app"
-    compileSdk = maxOf(flutter.compileSdkVersion, 36)
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "com.posapp.pos_app"
-        minSdk = maxOf(flutter.minSdkVersion, 23)
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -24,7 +24,6 @@ android {
 
     buildTypes {
         release {
-            // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

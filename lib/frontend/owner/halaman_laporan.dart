@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../backend/layanan/layanan_kasir.dart';
+import '../../backend/layanan/layanan_struk.dart';
 import '../../backend/layanan/layanan_toko.dart';
 import '../../backend/layanan/util_keamanan.dart';
 import '../../backend/model/model_brand.dart';
@@ -8,9 +9,11 @@ import '../../backend/model/model_pengaturan.dart';
 import '../../backend/model/model_transaksi.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/dialog_pin_owner.dart';
 import '../komponen/grafik_penjualan.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../komponen/pratinjau_struk.dart';
 
 /// Halaman Laporan Penjualan & Riwayat Transaksi.
@@ -23,12 +26,14 @@ class HalamanLaporan extends StatefulWidget {
     required this.brand,
     required this.cabangAktif,
     this.modeStaffHanyaRiwayat = false,
+    this.namaKasirFilter,
   });
 
   final String ownerId;
   final Brand brand;
   final Cabang cabangAktif;
   final bool modeStaffHanyaRiwayat;
+  final String? namaKasirFilter;
 
   @override
   State<HalamanLaporan> createState() => _HalamanLaporanState();
@@ -49,6 +54,26 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
     _muatLaporan();
   }
 
+  /// Teks rentang tanggal periode terpilih (dipakai sebagai info di bawah chip).
+  String _rentangPeriode() {
+    final a = _tanggalAcuan;
+    String dua(int v) => v.toString().padLeft(2, '0');
+    switch (_periode) {
+      case PeriodeLaporan.hari:
+        return 'Periode: ${dua(a.day)}/${dua(a.month)}/${a.year} (1 hari)';
+      case PeriodeLaporan.minggu:
+        final awal = DateTime(a.year, a.month, a.day)
+            .subtract(Duration(days: a.weekday - 1));
+        final akhir = awal.add(const Duration(days: 6));
+        return 'Periode: ${dua(awal.day)}/${dua(awal.month)} - '
+            '${dua(akhir.day)}/${dua(akhir.month)}/${akhir.year} (7 hari)';
+      case PeriodeLaporan.bulan:
+        return 'Periode: ${dua(a.day)}/${dua(a.month)}/${a.year} (bulan ${dua(a.month)}/${a.year})';
+      case PeriodeLaporan.tahun:
+        return 'Periode: Tahun ${a.year} (12 bulan)';
+    }
+  }
+
   Future<void> _muatLaporan() async {
     setState(() => _memuat = true);
     final online = await UtilKeamanan.cekKoneksiInternet();
@@ -61,8 +86,11 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
       cabangId: widget.modeStaffHanyaRiwayat
           ? widget.cabangAktif.id
           : (_gabunganSemuaCabang ? null : widget.cabangAktif.id),
-      periode: widget.modeStaffHanyaRiwayat ? PeriodeLaporan.bulan : _periode,
+      periode: widget.modeStaffHanyaRiwayat ? PeriodeLaporan.minggu : _periode,
       tanggalAcuan: _tanggalAcuan,
+      filterNamaKasir:
+          widget.modeStaffHanyaRiwayat ? widget.namaKasirFilter : null,
+      batasHariTerakhir: widget.modeStaffHanyaRiwayat ? 7 : null,
     );
 
     if (!mounted) return;
@@ -93,6 +121,7 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
           cabangId: widget.cabangAktif.id,
           ownerId: widget.ownerId,
         );
+    final kunciStruk = GlobalKey();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -119,6 +148,7 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                 namaBrand: widget.brand.nama,
                 cabang: widget.cabangAktif,
                 transaksi: trx,
+                kunciEkspor: kunciStruk,
               ),
               const SizedBox(height: 16),
               Row(
@@ -126,16 +156,16 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                   Expanded(
                     child: ElevatedButton.icon(
                       onPressed: trx.bisaCetakUlang
-                          ? () {
-                              Navigator.pop(ctx);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Mencetak ulang struk ${trx.nomorStruk}...',
-                                  ),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
+                          ? () async {
+                              final hasil = await LayananStruk.instansi
+                                  .cetakStrukTransaksi(
+                                transaksi: trx,
+                                pengaturan: pengaturanStruk,
+                                namaBrand: widget.brand.nama,
+                                cabang: widget.cabangAktif,
                               );
+                              if (!ctx.mounted) return;
+                              NotifikasiPopup.tampilkan(ctx, hasil.pesan);
                             }
                           : null,
                       icon: const Icon(Icons.print_outlined, size: 18),
@@ -147,16 +177,15 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Struk digital ${trx.nomorStruk} siap dibagikan.',
-                            ),
-                            behavior: SnackBarBehavior.floating,
-                          ),
+                      onPressed: () async {
+                        final hasil = await LayananStruk.instansi
+                            .bagikanStrukGambar(
+                          kunciRepaint: kunciStruk,
+                          nomorStruk: trx.nomorStruk,
+                          namaBrand: widget.brand.nama,
                         );
+                        if (!ctx.mounted) return;
+                        NotifikasiPopup.tampilkan(ctx, hasil.pesan);
                       },
                       icon: const Icon(Icons.share_outlined, size: 18),
                       label: const Text('Kirim Struk'),
@@ -226,11 +255,10 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
 
     await LayananKasir.instansi.voidTransaksi(transaksi: trx, alasan: alasan);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Transaksi ${trx.nomorStruk} berhasil dibatalkan (Void).'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    NotifikasiPopup.tampilkan(
+      context,
+      'Transaksi ${trx.nomorStruk} berhasil dibatalkan (Void).',
+      tipe: TipePopup.peringatan,
     );
     await _muatLaporan();
   }
@@ -243,7 +271,7 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
       appBar: AppBar(
         title: Text(
           widget.modeStaffHanyaRiwayat
-              ? 'Riwayat Transaksi • ${widget.cabangAktif.nama}'
+              ? 'Riwayat Transaksi'
               : 'Laporan Penjualan',
         ),
         actions: [
@@ -257,9 +285,19 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
       ),
       body: _memuat || lap == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
+          : RefreshIndicator(
+              onRefresh: _muatLaporan,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
               children: [
+                BannerKonteksToko(
+                  namaBrand: widget.brand.nama,
+                  namaCabang: (!widget.modeStaffHanyaRiwayat &&
+                          _gabunganSemuaCabang)
+                      ? 'Semua Cabang'
+                      : widget.cabangAktif.nama,
+                ),
                 if (!_online)
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -275,110 +313,366 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                     ),
                   ),
 
-                if (!widget.modeStaffHanyaRiwayat) ...[
-                  // Filter Periode & Cabang
-                  SegmentedButton<PeriodeLaporan>(
-                    segments: const [
-                      ButtonSegment(
-                        value: PeriodeLaporan.hari,
-                        label: Text('Hari'),
-                      ),
-                      ButtonSegment(
-                        value: PeriodeLaporan.minggu,
-                        label: Text('Minggu'),
-                      ),
-                      ButtonSegment(
-                        value: PeriodeLaporan.bulan,
-                        label: Text('Bulan'),
-                      ),
-                      ButtonSegment(
-                        value: PeriodeLaporan.tahun,
-                        label: Text('Tahun'),
-                      ),
-                    ],
-                    selected: {_periode},
-                    onSelectionChanged: (s) {
-                      setState(() => _periode = s.first);
-                      _muatLaporan();
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      ChoiceChip(
-                        label: Text('Cabang: ${widget.cabangAktif.nama}'),
-                        selected: !_gabunganSemuaCabang,
-                        onSelected: (_) {
-                          setState(() => _gabunganSemuaCabang = false);
-                          _muatLaporan();
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text('Semua Cabang (${widget.brand.nama})'),
-                        selected: _gabunganSemuaCabang,
-                        onSelected: (_) {
-                          setState(() => _gabunganSemuaCabang = true);
-                          _muatLaporan();
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Kartu Ringkasan Omzet
+                if (widget.modeStaffHanyaRiwayat) ...[
                   KartuKontainer(
                     warnaLatar: TemaAplikasi.biruUtama,
-                    warnaGaris: TemaAplikasi.biruTua,
+                    padding: const EdgeInsets.all(16),
                     anak: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Total Omzet (${_tanggalAcuan.day}/${_tanggalAcuan.month}/${_tanggalAcuan.year})',
+                          'Transaksi Saya (${widget.namaKasirFilter ?? 'Kasir'}) • 7 Hari Terakhir',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.9),
-                            fontSize: 13,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          UtilKeamanan.formatRupiah(lap.totalOmzet),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 6),
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                'Transaksi: ${lap.jumlahTransaksi}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  UtilKeamanan.formatRupiah(lap.totalOmzet),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w900,
+                                  ),
                                 ),
                               ),
                             ),
-                            Text(
-                              'Tunai: ${UtilKeamanan.formatRupiah(lap.omzetTunai)}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12.5,
+                            const SizedBox(width: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                '${lap.jumlahTransaksi} Transaksi',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Align(
-                          alignment: Alignment.centerRight,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                if (!widget.modeStaffHanyaRiwayat) ...[
+                  // Filter Periode 4 Kolom Simetris Clean Neo-Brutalist
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: TemaAplikasi.dekorasiBrutal(
+                      temaGelap:
+                          Theme.of(context).brightness == Brightness.dark,
+                      radius: 12,
+                      tebalGaris: 1.8,
+                      offsetBayangan: 3,
+                    ),
+                    child: Row(
+                      children: [
+                        for (final entry in const [
+                          (nilai: PeriodeLaporan.hari, label: 'Harian'),
+                          (nilai: PeriodeLaporan.minggu, label: 'Mingguan'),
+                          (nilai: PeriodeLaporan.bulan, label: 'Bulanan'),
+                          (nilai: PeriodeLaporan.tahun, label: 'Tahunan'),
+                        ])
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () {
+                                if (_periode == entry.nilai) return;
+                                setState(() => _periode = entry.nilai);
+                                _muatLaporan();
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _periode == entry.nilai
+                                      ? TemaAplikasi.biruUtama
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      entry.label,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: _periode == entry.nilai
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                        color: _periode == entry.nilai
+                                            ? Colors.white
+                                            : (Theme.of(context).brightness ==
+                                                    Brightness.dark
+                                                ? TemaAplikasi.teksSekunderGelap
+                                                : TemaAplikasi
+                                                    .teksSekunderTerang),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _rentangPeriode(),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? TemaAplikasi.teksSekunderGelap
+                          : TemaAplikasi.teksSekunderTerang,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Filter Cabang vs Semua Cabang — 2 kolom simetris sejajar & rapi
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: TemaAplikasi.dekorasiBrutal(
+                      temaGelap:
+                          Theme.of(context).brightness == Brightness.dark,
+                      radius: 12,
+                      tebalGaris: 1,
+                      offsetBayangan: 3,
+                    ),
+                    child: Row(
+                      children: [
+                        for (final opsi in [
+                          (
+                            semua: false,
+                            ikon: Icons.storefront_outlined,
+                            label: widget.cabangAktif.nama,
+                          ),
+                          (
+                            semua: true,
+                            ikon: Icons.hub_outlined,
+                            label: 'Semua Cabang',
+                          ),
+                        ])
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () {
+                                if (_gabunganSemuaCabang == opsi.semua) return;
+                                setState(
+                                  () => _gabunganSemuaCabang = opsi.semua,
+                                );
+                                _muatLaporan();
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _gabunganSemuaCabang == opsi.semua
+                                      ? TemaAplikasi.biruUtama
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      opsi.ikon,
+                                      size: 16,
+                                      color: _gabunganSemuaCabang == opsi.semua
+                                          ? Colors.white
+                                          : (Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? TemaAplikasi.teksSekunderGelap
+                                              : TemaAplikasi
+                                                  .teksSekunderTerang),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        opsi.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight:
+                                              _gabunganSemuaCabang == opsi.semua
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                          color:
+                                              _gabunganSemuaCabang == opsi.semua
+                                                  ? Colors.white
+                                                  : (Theme.of(context)
+                                                              .brightness ==
+                                                          Brightness.dark
+                                                      ? TemaAplikasi
+                                                          .teksSekunderGelap
+                                                      : TemaAplikasi
+                                                          .teksSekunderTerang),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Kartu Ringkasan Omset
+                  KartuKontainer(
+                    warnaLatar: TemaAplikasi.biruUtama,
+                    anak: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Total Omset • ${_rentangPeriode().replaceFirst('Periode: ', '')}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
                           child: Text(
-                            'QRIS: ${UtilKeamanan.formatRupiah(lap.omzetQris)}',
+                            UtilKeamanan.formatRupiah(lap.totalOmzet),
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 12.5,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w900,
                             ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Transaksi',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.8),
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${lap.jumlahTransaksi}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Tunai',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.8),
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        UtilKeamanan.formatRupiah(
+                                          lap.omzetTunai,
+                                        ),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      'QRIS',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.8),
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerRight,
+                                      child: Text(
+                                        UtilKeamanan.formatRupiah(
+                                          lap.omzetQris,
+                                        ),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -400,7 +694,10 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        GrafikPenjualan(titikGrafik: lap.titikGrafik),
+                        GrafikPenjualan(
+                          titikGrafik: lap.titikGrafik,
+                          periode: _periode,
+                        ),
                       ],
                     ),
                   ),
@@ -429,11 +726,14 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                                   Expanded(
                                     child: Text(
                                       p.namaProduk,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(width: 10),
                                   Text(
                                     '${p.jumlahTerjual}x • ${UtilKeamanan.formatRupiah(p.totalOmzet)}',
                                     style: const TextStyle(
@@ -483,10 +783,14 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                               children: [
                                 Row(
                                   children: [
-                                    Text(
-                                      trx.nomorStruk,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
+                                    Flexible(
+                                      child: Text(
+                                        trx.nomorStruk,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
@@ -520,11 +824,14 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                                 const SizedBox(height: 3),
                                 Text(
                                   '${UtilKeamanan.formatWaktu(trx.dibuatPada)} • Kasir: ${trx.namaKasir}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 12),
                                 ),
                               ],
                             ),
                           ),
+                          const SizedBox(width: 10),
                           Text(
                             UtilKeamanan.formatRupiah(trx.totalBayar),
                             style: TextStyle(
@@ -543,6 +850,7 @@ class _HalamanLaporanState extends State<HalamanLaporan> {
                     const SizedBox(height: 8),
                   ],
               ],
+            ),
             ),
     );
   }

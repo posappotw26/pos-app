@@ -64,17 +64,25 @@ class _TombolSlideState extends State<TombolSlide>
     if (_progres >= 1.0) HapticFeedback.lightImpact();
   }
 
-  void _lepas(DragEndDetails _) {
+  void _lepas() {
     if (_selesai) return;
     setState(() => _sedangGeser = false);
-    if (_progres >= 0.88) {
+    // Sinkronkan posisi controller ke progres terkini sebelum animasi snap!
+    _animasi.value = _progres;
+    if (_progres >= 0.70) {
       HapticFeedback.mediumImpact();
-      _animasi.animateTo(
-        1.0,
-        curve: Curves.easeOutCubic,
-        duration: const Duration(milliseconds: 160),
-      ).whenComplete(() {
-        setState(() => _selesai = true);
+      _animasi
+          .animateTo(
+            1.0,
+            curve: Curves.easeOutCubic,
+            duration: const Duration(milliseconds: 220),
+          )
+          .whenComplete(() {
+        if (!mounted) return;
+        setState(() {
+          _progres = 1.0;
+          _selesai = true;
+        });
         widget.saatSelesai();
         // Kembali ke posisi awal untuk pemakaian berikutnya (setelah sheet tertutup).
         Future.delayed(const Duration(milliseconds: 600), () {
@@ -88,8 +96,12 @@ class _TombolSlideState extends State<TombolSlide>
         });
       });
     } else {
-      // Snap-back mulus dengan sedikit overshoot.
-      _animasi.animateBack(0, curve: Curves.elasticOut);
+      // Kurang dari 70%: otomatis kembali mulus ke kiri.
+      _animasi.animateTo(
+        0.0,
+        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 260),
+      );
     }
   }
 
@@ -107,33 +119,22 @@ class _TombolSlideState extends State<TombolSlide>
         return GestureDetector(
           onHorizontalDragStart: _mulaiGeser,
           onHorizontalDragUpdate: (d) => _sedangMenggeser(d, lebarTrack),
-          onHorizontalDragEnd: _lepas,
+          onHorizontalDragEnd: (_) => _lepas(),
+          onHorizontalDragCancel: _lepas,
           child: AnimatedScale(
             scale: _sedangGeser ? 1.02 : 1.0,
             duration: const Duration(milliseconds: 150),
             curve: Curves.easeOut,
             child: Container(
               height: widget.tinggi,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [
-                    TemaAplikasi.biruUtama.withValues(
-                      alpha: 0.10 + 0.20 * _progres,
-                    ),
-                    TemaAplikasi.biruAksen.withValues(
-                      alpha: 0.06 + 0.16 * _progres,
-                    ),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(widget.tinggi / 2),
-                border: Border.all(
-                  color: temaGelap
-                      ? TemaAplikasi.garisGelap
-                      : TemaAplikasi.garisTerang,
-                  width: 1.3,
-                ),
+              decoration: TemaAplikasi.dekorasiBrutal(
+                temaGelap: temaGelap,
+                warnaLatar: temaGelap
+                    ? const Color(0xFF162236)
+                    : TemaAplikasi.biruMuda,
+                radius: 14,
+                tebalGaris: 2,
+                offsetBayangan: 4,
               ),
               child: Stack(
                 children: [
@@ -151,8 +152,8 @@ class _TombolSlideState extends State<TombolSlide>
                             fontWeight: FontWeight.w800,
                             fontSize: 13.5,
                             color: temaGelap
-                                ? TemaAplikasi.teksSekunderGelap
-                                : TemaAplikasi.teksSekunderTerang,
+                                ? TemaAplikasi.teksUtamaGelap
+                                : TemaAplikasi.teksUtamaTerang,
                           ),
                         ),
                       ),
@@ -163,16 +164,12 @@ class _TombolSlideState extends State<TombolSlide>
                     left: 3,
                     top: 3,
                     bottom: 3,
-                    width: (_progres * (lebarTrack - 6)).clamp(0.0, lebarTrack - 6),
+                    width:
+                        (_progres * (lebarTrack - 6)).clamp(0.0, lebarTrack - 6),
                     child: Container(
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [
-                            TemaAplikasi.biruUtama,
-                            TemaAplikasi.biruAksen,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(widget.tinggi / 2),
+                        color: TemaAplikasi.biruUtama,
+                        borderRadius: BorderRadius.circular(10),
                       ),
                     ),
                   ),
@@ -184,33 +181,17 @@ class _TombolSlideState extends State<TombolSlide>
                       width: widget.tinggi - 6,
                       height: widget.tinggi - 6,
                       decoration: BoxDecoration(
-                        color: temaGelap
-                            ? TemaAplikasi.permukaanGelap
-                            : Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _progres > 0.88
-                              ? TemaAplikasi.hijauSukses
-                              : TemaAplikasi.biruUtama,
-                          width: 1.6,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: TemaAplikasi.biruUtama
-                                .withValues(alpha: 0.30),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        _progres > 0.88
-                            ? Icons.check_rounded
-                            : Icons.keyboard_double_arrow_right_rounded,
-                        size: (widget.tinggi - 6) * 0.45,
-                        color: _progres > 0.88
+                        color: _progres >= 0.70
                             ? TemaAplikasi.hijauSukses
                             : TemaAplikasi.biruUtama,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        _progres >= 0.70
+                            ? Icons.check_rounded
+                            : Icons.keyboard_double_arrow_right_rounded,
+                        size: (widget.tinggi - 6) * 0.48,
+                        color: Colors.white,
                       ),
                     ),
                   ),

@@ -17,8 +17,10 @@ class TabHomeStaff extends StatelessWidget {
     required this.saatBukaRiwayat,
     required this.saatBukaStatusProduk,
     required this.saatBukaPrinter,
+    this.saatRefresh,
   });
 
+  final Future<void> Function()? saatRefresh;
   final String namaKasir;
   final Brand brand;
   final Cabang cabang;
@@ -33,7 +35,10 @@ class TabHomeStaff extends StatelessWidget {
         ? UtilKeamanan.formatWaktu(shiftAktif!.waktuMulai)
         : '-';
 
-    return SingleChildScrollView(
+    return RefreshIndicator(
+      onRefresh: saatRefresh ?? () async {},
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
       child: Center(
         child: ConstrainedBox(
@@ -44,7 +49,6 @@ class TabHomeStaff extends StatelessWidget {
               // Greeting Card Staff
               KartuKontainer(
                 warnaLatar: TemaAplikasi.biruUtama,
-                warnaGaris: TemaAplikasi.biruTua,
                 padding: const EdgeInsets.all(20),
                 anak: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,20 +88,23 @@ class TabHomeStaff extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               _itemMenuStaff(
-                ikon: Icons.receipt_long_outlined,
+                context: context,
+                asetIkon: 'assets/logo/bill.png',
                 judul: 'Riwayat Transaksi',
                 subjudul: 'Cetak ulang struk (maks 7 hari) & kirim struk',
                 aksi: saatBukaRiwayat,
               ),
               const SizedBox(height: 10),
               _itemMenuStaff(
-                ikon: Icons.toggle_on_outlined,
+                context: context,
+                asetIkon: 'assets/logo/product.png',
                 judul: 'Status Produk (Tersedia / Habis)',
                 subjudul: 'Sembunyikan sementara barang yang mendadak kosong',
                 aksi: saatBukaStatusProduk,
               ),
               const SizedBox(height: 10),
               _itemMenuStaff(
+                context: context,
                 ikon: Icons.print_outlined,
                 judul: 'Pengaturan Printer Bluetooth',
                 subjudul: 'Scan, sambungkan ulang, & Test Print printer thermal',
@@ -107,27 +114,48 @@ class TabHomeStaff extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 
   Widget _itemMenuStaff({
-    required IconData ikon,
+    required BuildContext context,
+    IconData? ikon,
+    String? asetIkon,
     required String judul,
     required String subjudul,
     required VoidCallback aksi,
   }) {
+    final temaGelap = Theme.of(context).brightness == Brightness.dark;
+    final warnaIkon =
+        temaGelap ? const Color(0xFF60A5FA) : TemaAplikasi.biruUtama;
+
     return KartuKontainer(
       padding: const EdgeInsets.all(16),
       saatDitekan: aksi,
       anak: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(11),
             decoration: BoxDecoration(
-              color: TemaAplikasi.biruMuda,
-              borderRadius: BorderRadius.circular(12),
+              color: temaGelap ? const Color(0xFF1E3A5F) : TemaAplikasi.biruMuda,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: temaGelap
+                    ? TemaAplikasi.garisGelap
+                    : TemaAplikasi.garisTerang,
+                width: 1.4,
+              ),
             ),
-            child: Icon(ikon, color: TemaAplikasi.biruUtama, size: 24),
+            child: asetIkon != null
+                ? Image.asset(
+                    asetIkon,
+                    width: 24,
+                    height: 24,
+                    color: warnaIkon,
+                    colorBlendMode: BlendMode.srcIn,
+                  )
+                : Icon(ikon, color: warnaIkon, size: 24),
           ),
           const SizedBox(width: 14),
           Expanded(

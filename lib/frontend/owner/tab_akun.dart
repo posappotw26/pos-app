@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../backend/data/database_lokal.dart';
 import '../../backend/layanan/layanan_auth.dart';
@@ -6,6 +7,7 @@ import '../../backend/model/profil_owner.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 
 /// Tab Akun sisi Owner: Profil, Ubah PIN, Sinkronisasi, Tema, Bantuan, & Logout.
 class TabAkun extends StatefulWidget {
@@ -92,109 +94,278 @@ class _TabAkunState extends State<TabAkun> {
     final ctrlLama = TextEditingController();
     final ctrlBaru = TextEditingController();
     final ctrlKonfirmasi = TextEditingController();
+    bool sembunyiLama = true;
+    bool sembunyiBaru = true;
+    bool sembunyiKonf = true;
+    bool sedangSimpan = false;
     String? errorLokal;
 
-    await showDialog<void>(
+    await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          title: const Text('Ubah PIN Owner'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: ctrlLama,
-                  keyboardType: TextInputType.number,
-                  obscureText: true,
-                  maxLength: ConfigAplikasi.panjangPinOwner,
-                  decoration: const InputDecoration(
-                    labelText: 'PIN Lama (6 digit)',
-                    counterText: '',
+        builder: (ctx, setModal) {
+          final temaGelap = Theme.of(ctx).brightness == Brightness.dark;
+          final warnaAksen =
+              temaGelap ? const Color(0xFF60A5FA) : TemaAplikasi.biruUtama;
+          final teksSekunder = temaGelap
+              ? TemaAplikasi.teksSekunderGelap
+              : TemaAplikasi.teksSekunderTerang;
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                22,
+                4,
+                22,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: temaGelap
+                              ? const Color(0xFF1E3A5F)
+                              : TemaAplikasi.biruMuda,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.shield_outlined,
+                          color: warnaAksen,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Ubah PIN Owner',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Masukkan ${ConfigAplikasi.panjangPinOwner} digit angka yang berbeda dari PIN lama.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: teksSekunder,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrlBaru,
-                  keyboardType: TextInputType.number,
-                  obscureText: true,
-                  maxLength: ConfigAplikasi.panjangPinOwner,
-                  decoration: const InputDecoration(
-                    labelText: 'PIN Baru (6 digit)',
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrlKonfirmasi,
-                  keyboardType: TextInputType.number,
-                  obscureText: true,
-                  maxLength: ConfigAplikasi.panjangPinOwner,
-                  decoration: const InputDecoration(
-                    labelText: 'Konfirmasi PIN Baru',
-                    counterText: '',
-                  ),
-                ),
-                if (errorLokal != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    errorLokal!,
-                    style: const TextStyle(
-                      color: TemaAplikasi.merahBahaya,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(height: 20),
+
+                  // PIN Lama
+                  TextField(
+                    controller: ctrlLama,
+                    keyboardType: TextInputType.number,
+                    obscureText: sembunyiLama,
+                    maxLength: ConfigAplikasi.panjangPinOwner,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) {
+                      if (errorLokal != null) setModal(() => errorLokal = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'PIN Lama',
+                      hintText: '6 digit PIN saat ini',
+                      counterText: '',
+                      prefixIcon: const Icon(Icons.lock_outline_rounded),
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setModal(() => sembunyiLama = !sembunyiLama),
+                        icon: Icon(
+                          sembunyiLama
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
                     ),
                   ),
+                  const SizedBox(height: 14),
+
+                  // PIN Baru
+                  TextField(
+                    controller: ctrlBaru,
+                    keyboardType: TextInputType.number,
+                    obscureText: sembunyiBaru,
+                    maxLength: ConfigAplikasi.panjangPinOwner,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) {
+                      if (errorLokal != null) setModal(() => errorLokal = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'PIN Baru',
+                      hintText: '6 digit PIN baru',
+                      counterText: '',
+                      prefixIcon: const Icon(Icons.pin_outlined),
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setModal(() => sembunyiBaru = !sembunyiBaru),
+                        icon: Icon(
+                          sembunyiBaru
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Konfirmasi PIN Baru
+                  TextField(
+                    controller: ctrlKonfirmasi,
+                    keyboardType: TextInputType.number,
+                    obscureText: sembunyiKonf,
+                    maxLength: ConfigAplikasi.panjangPinOwner,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) {
+                      if (errorLokal != null) setModal(() => errorLokal = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Konfirmasi PIN Baru',
+                      hintText: 'Ulangi 6 digit PIN baru',
+                      counterText: '',
+                      prefixIcon: const Icon(Icons.verified_user_outlined),
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setModal(() => sembunyiKonf = !sembunyiKonf),
+                        icon: Icon(
+                          sembunyiKonf
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  if (errorLokal != null) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TemaAplikasi.merahBahaya.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 18,
+                            color: TemaAplikasi.merahBahaya,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              errorLokal!,
+                              style: const TextStyle(
+                                color: TemaAplikasi.merahBahaya,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: sedangSimpan
+                        ? null
+                        : () async {
+                            final lama = ctrlLama.text.trim();
+                            final baru = ctrlBaru.text.trim();
+                            final konf = ctrlKonfirmasi.text.trim();
+
+                            if (lama.length != ConfigAplikasi.panjangPinOwner ||
+                                baru.length != ConfigAplikasi.panjangPinOwner) {
+                              setModal(
+                                () => errorLokal =
+                                    'PIN Owner harus tepat ${ConfigAplikasi.panjangPinOwner} digit angka.',
+                              );
+                              return;
+                            }
+                            if (baru == lama) {
+                              setModal(
+                                () => errorLokal =
+                                    'PIN baru tidak boleh sama dengan PIN lama.',
+                              );
+                              return;
+                            }
+                            if (baru != konf) {
+                              setModal(
+                                () => errorLokal =
+                                    'Konfirmasi PIN baru tidak cocok.',
+                              );
+                              return;
+                            }
+
+                            setModal(() {
+                              sedangSimpan = true;
+                              errorLokal = null;
+                            });
+                            final respon =
+                                await LayananAuth.instansi.ubahPinOwner(
+                              pinLama: lama,
+                              pinBaru: baru,
+                            );
+                            if (!ctx.mounted) return;
+
+                            if (respon.tipe == TipeHasilAuth.suksesDashboard) {
+                              if (respon.profil != null) {
+                                widget.saatProfilBerubah(respon.profil!);
+                              }
+                              Navigator.pop(ctx);
+                              _tampilkanPesan(
+                                respon.pesan ?? 'PIN berhasil diubah.',
+                              );
+                            } else {
+                              setModal(() {
+                                sedangSimpan = false;
+                                errorLokal =
+                                    respon.pesan ?? 'PIN lama salah.';
+                              });
+                            }
+                          },
+                    child: sedangSimpan
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.3,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Simpan PIN Baru'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: sedangSimpan ? null : () => Navigator.pop(ctx),
+                    child: const Text('Batal'),
+                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final lama = ctrlLama.text.trim();
-                final baru = ctrlBaru.text.trim();
-                final konf = ctrlKonfirmasi.text.trim();
-
-                if (lama.length != ConfigAplikasi.panjangPinOwner ||
-                    baru.length != ConfigAplikasi.panjangPinOwner) {
-                  setModal(
-                    () => errorLokal =
-                        'PIN Owner harus tepat ${ConfigAplikasi.panjangPinOwner} digit angka.',
-                  );
-                  return;
-                }
-                if (baru != konf) {
-                  setModal(
-                    () => errorLokal = 'Konfirmasi PIN baru tidak cocok.',
-                  );
-                  return;
-                }
-
-                final respon = await LayananAuth.instansi.ubahPinOwner(
-                  pinLama: lama,
-                  pinBaru: baru,
-                );
-                if (!ctx.mounted) return;
-
-                if (respon.tipe == TipeHasilAuth.suksesDashboard) {
-                  if (respon.profil != null) {
-                    widget.saatProfilBerubah(respon.profil!);
-                  }
-                  Navigator.pop(ctx);
-                  _tampilkanPesan(respon.pesan ?? 'PIN berhasil diubah.');
-                } else {
-                  setModal(() => errorLokal = respon.pesan ?? 'PIN lama salah.');
-                }
-              },
-              child: const Text('Simpan PIN'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -262,6 +433,31 @@ class _TabAkunState extends State<TabAkun> {
 
   Future<void> _prosesLogout() async {
     if (_sedangLogout) return;
+
+    final konfirmasi = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari Akun?'),
+        content: const Text(
+          'Apakah Anda yakin ingin keluar dari akun Owner?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: TemaAplikasi.merahBahaya,
+            ),
+            child: const Text('Ya, Logout'),
+          ),
+        ],
+      ),
+    );
+    if (konfirmasi != true || !mounted) return;
+
     setState(() => _sedangLogout = true);
 
     final hasil = await LayananAuth.instansi.keluarOwner();
@@ -304,9 +500,7 @@ class _TabAkunState extends State<TabAkun> {
   }
 
   void _tampilkanPesan(String pesan) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(pesan), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, pesan);
   }
 
   @override
@@ -401,7 +595,7 @@ class _TabAkunState extends State<TabAkun> {
 
               const SizedBox(height: 14),
 
-              // Keamanan & Sinkronisasi
+              // Card 2: Pengaturan Terpadu (Keamanan, Sinkronisasi, Tema, & Informasi)
               KartuKontainer(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 anak: Column(
@@ -447,29 +641,6 @@ class _TabAkunState extends State<TabAkun> {
                             : const Text('Sinkronkan'),
                       ),
                     ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              // Perangkat & Tampilan
-              KartuKontainer(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                anak: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.print_outlined),
-                      title: const Text(
-                        'Pengaturan Printer Bluetooth',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: const Text('Tersedia di tahap Pengaturan Struk'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => _tampilkanPesan(
-                        'Fitur Printer Bluetooth akan hadir di tahap Pengaturan Struk.',
-                      ),
-                    ),
                     const Divider(height: 1),
                     ValueListenableBuilder<ThemeMode>(
                       valueListenable: TemaAplikasi.pengaturTema,
@@ -491,20 +662,13 @@ class _TabAkunState extends State<TabAkun> {
                         );
                       },
                     ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              // Bantuan & Informasi
-              KartuKontainer(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                anak: Column(
-                  children: [
+                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.support_agent_outlined),
-                      title: const Text('Hubungi Customer Service'),
+                      title: const Text(
+                        'Hubungi Customer Service',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
                       subtitle: const Text('posappotw26@gmail.com'),
                       onTap: () => _tampilkanPesan(
                         'Kontak CS: posappotw26@gmail.com',
@@ -513,7 +677,10 @@ class _TabAkunState extends State<TabAkun> {
                     const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.info_outline_rounded),
-                      title: const Text('Versi Aplikasi'),
+                      title: const Text(
+                        'Versi Aplikasi',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
                       trailing: Text(
                         'v${ConfigAplikasi.versiAplikasi}',
                         style: TextStyle(

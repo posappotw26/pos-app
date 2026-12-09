@@ -25,8 +25,10 @@ class TabHome extends StatelessWidget {
     required this.saatBukaPembayaran,
     required this.saatBukaStruk,
     required this.saatBukaLaporan,
+    this.saatRefresh,
   });
 
+  final Future<void> Function()? saatRefresh;
   final ProfilOwner profil;
   final int omzetHariIni;
   final int jumlahPendingSync;
@@ -55,50 +57,53 @@ class TabHome extends StatelessWidget {
 
     final daftarMenu = [
       (
-        ikon: Icons.storefront_rounded,
+        asetIkon: 'assets/logo/store.png',
         judul: 'Brand & Cabang',
         subjudul: 'Maks 3 Brand • 5 Cabang',
         aksi: saatBukaBrand,
       ),
       (
-        ikon: Icons.inventory_2_outlined,
-        judul: 'Kelola Produk',
+        asetIkon: 'assets/logo/product.png',
+        judul: 'Produk',
         subjudul: 'Foto, varian, & tersedia',
         aksi: saatBukaProduk,
       ),
       (
-        ikon: Icons.badge_outlined,
-        judul: 'Kelola Karyawan',
-        subjudul: '3 Aktif • 2 Cuti & PIN',
+        asetIkon: 'assets/logo/teamwork.png',
+        judul: 'Staff',
+        subjudul: '3 Aktif • 2 Nonaktif & PIN',
         aksi: saatBukaKaryawan,
       ),
       (
-        ikon: Icons.local_offer_outlined,
-        judul: 'Kelola Diskon',
+        asetIkon: 'assets/logo/tag.png',
+        judul: 'Diskon',
         subjudul: 'Promo persen & nominal',
         aksi: saatBukaDiskon,
       ),
       (
-        ikon: Icons.qr_code_2_rounded,
+        asetIkon: 'assets/logo/income.png',
         judul: 'Pembayaran',
-        subjudul: 'Tunai & QRIS Statis',
+        subjudul: 'Tunai & QRIS',
         aksi: saatBukaPembayaran,
       ),
       (
-        ikon: Icons.receipt_long_outlined,
+        asetIkon: 'assets/logo/bill.png',
         judul: 'Struk & Cetak',
         subjudul: 'Live preview & printer',
         aksi: saatBukaStruk,
       ),
       (
-        ikon: Icons.bar_chart_rounded,
+        asetIkon: 'assets/logo/bar-chart.png',
         judul: 'Laporan',
         subjudul: 'Grafik, riwayat, & void',
         aksi: saatBukaLaporan,
       ),
     ];
 
-    return SingleChildScrollView(
+    return RefreshIndicator(
+      onRefresh: saatRefresh ?? () async {},
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 114),
       child: Center(
         child: ConstrainedBox(
@@ -111,9 +116,6 @@ class TabHome extends StatelessWidget {
                 warnaLatar: temaGelap
                     ? const Color(0xFF152946)
                     : TemaAplikasi.biruUtama,
-                warnaGaris: temaGelap
-                    ? const Color(0xFF284B7A)
-                    : TemaAplikasi.biruTua,
                 padding: const EdgeInsets.all(20),
                 anak: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,7 +156,7 @@ class TabHome extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Omzet Hari Ini',
+                                  'Omset Hari Ini',
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.85),
                                     fontSize: 12,
@@ -235,7 +237,7 @@ class TabHome extends StatelessWidget {
                       ),
                       const SizedBox(height: 16),
                       const Text(
-                        'Mulai Usaha Anda di POS App',
+                        'Mulai Usaha Anda di OPOS',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
@@ -261,27 +263,66 @@ class TabHome extends StatelessWidget {
                 )
               else ...[
                 const Text(
-                  'Menu Kelola Usaha',
+                  'Menu Utama',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: daftarMenu.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: kolomMenu,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    mainAxisExtent: 126,
-                  ),
-                  itemBuilder: (_, i) {
-                    final m = daftarMenu[i];
-                    return _KartuMenu(
-                      ikon: m.ikon,
-                      judul: m.judul,
-                      subjudul: m.subjudul,
-                      saatDitekan: m.aksi,
+                // Baris penuh kolom di grid; sisa item (jika ganjil) dibuat melebar
+                // agar tidak ada kartu "yatim" sendirian di kiri.
+                Builder(
+                  builder: (_) {
+                    final sisa = daftarMenu.length % kolomMenu;
+                    final jumlahGrid = daftarMenu.length - sisa;
+                    final sisaMenu = daftarMenu.sublist(jumlahGrid);
+
+                    Widget kartu(int i) {
+                      final m = daftarMenu[i];
+                      return _KartuMenu(
+                        asetIkon: m.asetIkon,
+                        judul: m.judul,
+                        subjudul: m.subjudul,
+                        saatDitekan: m.aksi,
+                      );
+                    }
+
+                    return Column(
+                      children: [
+                        if (jumlahGrid > 0)
+                          GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: jumlahGrid,
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: kolomMenu,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                              mainAxisExtent: 136,
+                            ),
+                            itemBuilder: (_, i) => kartu(i),
+                          ),
+                        if (sisaMenu.isNotEmpty) ...[
+                          if (jumlahGrid > 0) const SizedBox(height: 12),
+                          SizedBox(
+                            height: sisaMenu.length == 1 ? 116 : 136,
+                            child: Row(
+                              children: [
+                                for (int j = 0; j < sisaMenu.length; j++) ...[
+                                  if (j > 0) const SizedBox(width: 12),
+                                  Expanded(child: kartu(jumlahGrid + j)),
+                                ],
+                                if (sisaMenu.length > 1)
+                                  for (int j = sisaMenu.length;
+                                      j < kolomMenu;
+                                      j++) ...[
+                                    const SizedBox(width: 12),
+                                    const Expanded(child: SizedBox.shrink()),
+                                  ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     );
                   },
                 ),
@@ -290,19 +331,20 @@ class TabHome extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 }
 
 class _KartuMenu extends StatelessWidget {
   const _KartuMenu({
-    required this.ikon,
+    required this.asetIkon,
     required this.judul,
     required this.subjudul,
     required this.saatDitekan,
   });
 
-  final IconData ikon;
+  final String asetIkon;
   final String judul;
   final String subjudul;
   final VoidCallback saatDitekan;
@@ -326,14 +368,22 @@ class _KartuMenu extends StatelessWidget {
                   color: temaGelap
                       ? const Color(0xFF1E3A5F)
                       : TemaAplikasi.biruMuda,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: temaGelap
+                        ? TemaAplikasi.garisGelap
+                        : TemaAplikasi.garisTerang,
+                    width: 1.4,
+                  ),
                 ),
-                child: Icon(
-                  ikon,
-                  size: 22,
+                child: Image.asset(
+                  asetIkon,
+                  width: 22,
+                  height: 22,
                   color: temaGelap
                       ? const Color(0xFF60A5FA)
                       : TemaAplikasi.biruUtama,
+                  colorBlendMode: BlendMode.srcIn,
                 ),
               ),
               Icon(

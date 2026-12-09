@@ -116,7 +116,6 @@ class Cabang {
   final String dibuatPada;
   final String diperbaruiPada;
 
-  bool get tidakDihapus => status != 'dihapus';
   bool get aktifOperasional => status == 'aktif';
 
   factory Cabang.dariMap(Map<String, dynamic> map) {

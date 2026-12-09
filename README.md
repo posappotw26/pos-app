@@ -1,17 +1,31 @@
-# pos_app
+# POS App
 
-A new Flutter project.
+Aplikasi kasir (*Point of Sale*) **offline-first** berbasis Flutter & Supabase untuk UMKM multi-brand dan multi-cabang.
 
-## Getting Started
+## Fitur Utama
+- **Multi-Brand & Multi-Cabang:** Hingga 3 Brand dan 5 Cabang per Brand dengan Kode Cabang 6 karakter.
+- **Autentikasi Owner & Staff:**
+  - Owner: Login Google native + PIN 6 digit (dengan *progressive cooldown*, ikon mata, & proteksi PIN baru tidak boleh sama).
+  - Staff: Login Kode Cabang (terisi otomatis dari kode terakhir + validasi perubahan kode) & buka shift dengan PIN 4 digit.
+  - Kirim Kode Cabang & PIN langsung ke email karyawan.
+- **Mesin Kasir & Keranjang:** Pencarian, filter kategori, varian produk, pesanan pending, diskon, pembayaran Tunai & QRIS (upload gambar QRIS), cetak struk Bluetooth thermal & kirim struk digital, serta Mode Layar Pelanggan (*Mirror 2 Device*).
+- **Offline-First & Auto-Sync:** Seluruh transaksi & operasional tersimpan lokal di SQLite (`sqflite`) dan otomatis tersinkronisasi ke Supabase begitu koneksi internet kembali tersedia.
+- **Laporan Penjualan:** Filter Harian, Mingguan, Bulanan, dan Tahunan per cabang atau gabungan semua cabang, grafik tren, produk terlaris, cetak ulang struk (maks 7 hari), dan Void transaksi berotorisasi PIN Owner.
 
-This project is a starting point for a Flutter application.
+## Struktur Proyek
+- `lib/config/` — Konfigurasi publik & tema aplikasi.
+- `lib/backend/` — Model data, database SQLite lokal (`database_lokal.dart`), dan layanan (`auth`, `toko`, `kasir`, `struk`, `sync`, `mirror`).
+- `lib/frontend/` — Halaman Auth, Mesin Kasir, Dashboard Owner, Dashboard Staff, dan komponen UI bersama.
+- `docs/` — Dokumentasi arsitektur, alur aplikasi, panduan setup Google Cloud & Supabase, serta skrip `SQL_SUPABASE.sql`.
 
-A few resources to get you started if this is your first Flutter project:
+## Menjalankan Proyek
+```bash
+flutter pub get
+flutter run
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Pengujian
+```bash
+flutter analyze
+flutter test
+```

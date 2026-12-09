@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 
 /// Utilitas keamanan hashing PIN, UUID, kode cabang, cache gambar, format rupiah, dan cek koneksi cepat.
 class UtilKeamanan {
@@ -103,6 +103,27 @@ class UtilKeamanan {
     return '${negatif ? "-Rp " : "Rp "}${buffer.toString()}';
   }
 
+  /// Memformat angka menjadi string ribuan dengan titik tanpa awalan "Rp " (misal: 15000 -> "15.000").
+  static String formatRibuan(int nominal) {
+    final angka = nominal.abs().toString();
+    final buffer = StringBuffer();
+    for (int i = 0; i < angka.length; i++) {
+      buffer.write(angka[i]);
+      final sisa = angka.length - i - 1;
+      if (sisa > 0 && sisa % 3 == 0) {
+        buffer.write('.');
+      }
+    }
+    return nominal < 0 ? '-${buffer.toString()}' : buffer.toString();
+  }
+
+  /// Mengubah teks rupiah/ribuan (misal "15.000") menjadi integer bersih (15000).
+  static int parseRupiah(String teks) {
+    final bersih = teks.replaceAll(RegExp(r'[^0-9]'), '');
+    if (bersih.isEmpty) return 0;
+    return int.tryParse(bersih) ?? 0;
+  }
+
   /// Memformat ISO timestamp menjadi tampilan lokal ringkas (dd/MM/yyyy HH:mm).
   static String formatWaktu(String? iso) {
     if (iso == null || iso.isEmpty) return '-';
@@ -113,6 +134,27 @@ class UtilKeamanan {
     final jam = dt.hour.toString().padLeft(2, '0');
     final mnt = dt.minute.toString().padLeft(2, '0');
     return '$hri/$bln/${dt.year} $jam:$mnt';
+  }
+
+  /// Memformat ISO timestamp menjadi waktu relatif yang ramah dibaca
+  /// ("Baru saja", "5 menit lalu", "2 jam lalu", dst.).
+  static String formatWaktuRelatif(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return '-';
+    final selisih = DateTime.now().difference(dt);
+    if (selisih.isNegative) return 'Baru saja';
+    if (selisih.inMinutes < 1) return 'Baru saja';
+    if (selisih.inMinutes < 60) {
+      return '${selisih.inMinutes} menit lalu';
+    }
+    if (selisih.inHours < 24) {
+      return '${selisih.inHours} jam lalu';
+    }
+    if (selisih.inDays < 7) {
+      return '${selisih.inDays} hari lalu';
+    }
+    return formatWaktu(iso);
   }
 
   /// Mengecek apakah perangkat memiliki akses internet ke server (dengan cache 10 detik & timeout cepat 1.5s).
@@ -135,5 +177,28 @@ class UtilKeamanan {
     }
     _terakhirCekKoneksi = kini;
     return _statusOnlineTerakhir;
+  }
+}
+
+/// TextInputFormatter otomatis ribuan Rupiah dengan titik (15000 -> 15.000) tanpa angka desimal.
+class FormatterRupiah extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digit = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digit.isEmpty) {
+      return const TextEditingValue(
+        text: '',
+        selection: TextSelection.collapsed(offset: 0),
+      );
+    }
+    final nilai = int.tryParse(digit) ?? 0;
+    final hasil = UtilKeamanan.formatRibuan(nilai);
+    return TextEditingValue(
+      text: hasil,
+      selection: TextSelection.collapsed(offset: hasil.length),
+    );
   }
 }

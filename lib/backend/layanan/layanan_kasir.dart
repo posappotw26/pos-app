@@ -9,9 +9,32 @@ import 'util_keamanan.dart';
 enum PeriodeLaporan { hari, minggu, bulan, tahun }
 
 class TitikGrafik {
-  const TitikGrafik({required this.label, required this.nilai});
+  const TitikGrafik({
+    required this.label,
+    required this.nilai,
+    this.jumlahTransaksi = 0,
+    this.jumlahItem = 0,
+  });
   final String label;
   final int nilai;
+  final int jumlahTransaksi;
+  final int jumlahItem;
+}
+
+class RingkasanShift {
+  const RingkasanShift({
+    required this.totalOmset,
+    required this.jumlahTransaksi,
+    required this.totalItemTerjual,
+    required this.omsetTunai,
+    required this.omsetQris,
+  });
+
+  final int totalOmset;
+  final int jumlahTransaksi;
+  final int totalItemTerjual;
+  final int omsetTunai;
+  final int omsetQris;
 }
 
 class ProdukTerlaris {
@@ -298,6 +321,62 @@ class LayananKasir {
     return total;
   }
 
+  /// Menghitung ringkasan hasil penjualan khusus untuk 1 shift aktif tertentu
+  /// (terisolasi per shift & kasir agar tidak tercampur dengan shift lain di hari yang sama).
+  Future<RingkasanShift> hitungRingkasanShift(ShiftKasir shift) async {
+    final semua = await _lokal.ambilTransaksi(cabangId: shift.cabangId);
+    final waktuMulai = DateTime.tryParse(shift.waktuMulai)?.toLocal();
+    final waktuSelesai = shift.waktuSelesai != null
+        ? DateTime.tryParse(shift.waktuSelesai!)?.toLocal()
+        : null;
+    final namaShiftNorm = shift.namaKasir.trim().toLowerCase();
+
+    int totalOmset = 0;
+    int jumlahTrx = 0;
+    int totalItem = 0;
+    int tunai = 0;
+    int qris = 0;
+
+    for (final trx in semua) {
+      if (trx.apakahVoid) continue;
+
+      final punyaShiftId = trx.shiftId != null && trx.shiftId!.isNotEmpty;
+      if (punyaShiftId) {
+        // Isolasi ketat: transaksi yang terikat ke shift lain tidak boleh masuk.
+        if (trx.shiftId != shift.id) continue;
+      } else {
+        // Fallback hanya untuk transaksi lama tanpa shift_id: wajib cocok kasir, peran, & rentang waktu.
+        final dt = DateTime.tryParse(trx.dibuatPada)?.toLocal();
+        final cocokWaktu = waktuMulai != null &&
+            dt != null &&
+            !dt.isBefore(waktuMulai) &&
+            (waktuSelesai == null || !dt.isAfter(waktuSelesai));
+        final cocokKasir = trx.peranKasir == shift.peran &&
+            trx.namaKasir.trim().toLowerCase() == namaShiftNorm;
+        if (!cocokWaktu || !cocokKasir) continue;
+      }
+
+      jumlahTrx++;
+      totalOmset += trx.totalBayar;
+      if (trx.metodeBayar == 'qris') {
+        qris += trx.totalBayar;
+      } else {
+        tunai += trx.totalBayar;
+      }
+      for (final item in trx.daftarItem) {
+        totalItem += item.jumlah;
+      }
+    }
+
+    return RingkasanShift(
+      totalOmset: totalOmset,
+      jumlahTransaksi: jumlahTrx,
+      totalItemTerjual: totalItem,
+      omsetTunai: tunai,
+      omsetQris: qris,
+    );
+  }
+
   // =========================================================
   // LAPORAN PENJUALAN (HARI / MINGGU / BULAN / TAHUN)
   // =========================================================
@@ -307,13 +386,31 @@ class LayananKasir {
     String? cabangId, // null = gabungan semua cabang dalam 1 Brand
     required PeriodeLaporan periode,
     required DateTime tanggalAcuan,
+    String? filterNamaKasir,
+    int? batasHariTerakhir,
   }) async {
     final semua =
         await _lokal.ambilTransaksi(brandId: brandId, cabangId: cabangId);
 
+    final namaFilterNorm = filterNamaKasir?.trim().toLowerCase();
+    final kini = DateTime.now();
+    final batasAwalHari = batasHariTerakhir != null
+        ? DateTime(kini.year, kini.month, kini.day)
+            .subtract(Duration(days: batasHariTerakhir - 1))
+        : null;
+
     final tersaring = semua.where((trx) {
+      if (namaFilterNorm != null && namaFilterNorm.isNotEmpty) {
+        if (trx.peranKasir != 'staff' ||
+            trx.namaKasir.trim().toLowerCase() != namaFilterNorm) {
+          return false;
+        }
+      }
       final dt = DateTime.tryParse(trx.dibuatPada)?.toLocal();
       if (dt == null) return false;
+      if (batasAwalHari != null) {
+        return !dt.isBefore(batasAwalHari);
+      }
       switch (periode) {
         case PeriodeLaporan.hari:
           return dt.year == tanggalAcuan.year &&
@@ -342,27 +439,27 @@ class LayananKasir {
     int trxQris = 0;
 
     final petaProduk = <String, ({int qty, int omzet})>{};
-    final petaGrafik = <String, int>{};
+    final petaGrafik = <String, ({int omset, int trx, int item})>{};
 
-    // Siapkan sumbu grafik agar rapi meski omzet 0
+    // Siapkan sumbu grafik agar rapi meski omset 0
     if (periode == PeriodeLaporan.hari) {
       for (final blok in ['00-06', '06-12', '12-18', '18-24']) {
-        petaGrafik[blok] = 0;
+        petaGrafik[blok] = (omset: 0, trx: 0, item: 0);
       }
     } else if (periode == PeriodeLaporan.minggu) {
       for (final h in ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']) {
-        petaGrafik[h] = 0;
+        petaGrafik[h] = (omset: 0, trx: 0, item: 0);
       }
     } else if (periode == PeriodeLaporan.bulan) {
       for (final m in ['M1', 'M2', 'M3', 'M4', 'M5']) {
-        petaGrafik[m] = 0;
+        petaGrafik[m] = (omset: 0, trx: 0, item: 0);
       }
     } else {
       for (final b in [
         'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
         'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
       ]) {
-        petaGrafik[b] = 0;
+        petaGrafik[b] = (omset: 0, trx: 0, item: 0);
       }
     }
 
@@ -379,7 +476,9 @@ class LayananKasir {
         trxTunai++;
       }
 
+      int itemTrxIni = 0;
       for (final item in trx.daftarItem) {
+        itemTrxIni += item.jumlah;
         final lama = petaProduk[item.namaProduk];
         petaProduk[item.namaProduk] = (
           qty: (lama?.qty ?? 0) + item.jumlah,
@@ -414,7 +513,12 @@ class LayananKasir {
             ];
             kunci = bulan[(dt.month - 1).clamp(0, 11)];
         }
-        petaGrafik[kunci] = (petaGrafik[kunci] ?? 0) + trx.totalBayar;
+        final prev = petaGrafik[kunci] ?? (omset: 0, trx: 0, item: 0);
+        petaGrafik[kunci] = (
+          omset: prev.omset + trx.totalBayar,
+          trx: prev.trx + 1,
+          item: prev.item + itemTrxIni,
+        );
       }
     }
 
@@ -437,7 +541,14 @@ class LayananKasir {
       transaksiTunai: trxTunai,
       transaksiQris: trxQris,
       titikGrafik: petaGrafik.entries
-          .map((e) => TitikGrafik(label: e.key, nilai: e.value))
+          .map(
+            (e) => TitikGrafik(
+              label: e.key,
+              nilai: e.value.omset,
+              jumlahTransaksi: e.value.trx,
+              jumlahItem: e.value.item,
+            ),
+          )
           .toList(),
       produkTerlaris: terlaris.take(8).toList(),
       daftarTransaksi: tersaring,

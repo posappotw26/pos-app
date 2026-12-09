@@ -6,6 +6,7 @@ import '../../backend/layanan/layanan_auth.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../staff/dashboard_staff.dart';
 
 /// Halaman Login Staff menggunakan 6 karakter Kode Cabang.
@@ -21,6 +22,27 @@ class _HalamanKodeStaffState extends State<HalamanKodeStaff> {
   final TextEditingController _ctrlKode = TextEditingController();
   bool _sedangProses = false;
   bool _sedangMintaKode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _muatKodeTerakhir();
+  }
+
+  Future<void> _muatKodeTerakhir() async {
+    final kodeTerakhir =
+        await DatabaseLokal.instansi.ambilNilaiSesi('kode_cabang_terakhir');
+    if (!mounted) return;
+    if (kodeTerakhir != null && kodeTerakhir.trim().isNotEmpty) {
+      final bersih = kodeTerakhir.trim().toUpperCase();
+      setState(() {
+        _ctrlKode.text = bersih;
+        _ctrlKode.selection = TextSelection.fromPosition(
+          TextPosition(offset: bersih.length),
+        );
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -59,82 +81,141 @@ class _HalamanKodeStaffState extends State<HalamanKodeStaff> {
   }
 
   /// Fitur darurat "Minta Kode":
-  /// - Jika ada jejak cabang terakhir -> langsung kirim notifikasi ke Owner.
-  /// - Jika baru install (tanpa jejak) -> minta input Email Karyawan terdaftar.
+  /// Staff wajib mengisi Nama Karyawan dan 4 digit PIN miliknya agar diverifikasi
+  /// terlebih dahulu sebelum notifikasi permintaan kode dikirim ke Owner.
   Future<void> _aksiMintaKode() async {
     if (_sedangMintaKode) return;
 
-    final jejakCabangId =
-        await DatabaseLokal.instansi.ambilNilaiSesi('id_cabang_terakhir');
-    final jejakNamaCabang =
-        await DatabaseLokal.instansi.ambilNilaiSesi('nama_cabang_terakhir');
-    if (!mounted) return;
+    final ctrlNama = TextEditingController();
+    final ctrlPin = TextEditingController();
+    bool sembunyikanPin = true;
+    String? errorDialog;
 
-    String? emailKaryawan;
-    if (jejakCabangId == null || jejakCabangId.isEmpty) {
-      final ctrlEmail = TextEditingController();
-      emailKaryawan = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Minta Kode ke Owner'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Perangkat ini belum memiliki jejak cabang sebelumnya. Masukkan Email Karyawan yang didaftarkan Owner agar sistem dapat mengirim notifikasi ke Owner yang tepat.',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrlEmail,
-                keyboardType: TextInputType.emailAddress,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Email Karyawan Terdaftar',
-                  hintText: 'kasir@email.com',
+    final dataInput = await showModalBottomSheet<({String nama, String pin})>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              22,
+              4,
+              22,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Minta Kode Cabang ke Owner',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                const Text(
+                  'Masukkan Nama Karyawan dan 4 digit PIN Anda yang terdaftar agar Owner mengetahui siapa yang meminta kode cabang.',
+                  style: TextStyle(fontSize: 13, height: 1.4),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: ctrlNama,
+                  textCapitalization: TextCapitalization.words,
+                  autofocus: true,
+                  onChanged: (_) {
+                    if (errorDialog != null) {
+                      setModal(() => errorDialog = null);
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Karyawan *',
+                    hintText: 'Sesuai nama yang didaftarkan Owner',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrlPin,
+                  keyboardType: TextInputType.number,
+                  maxLength: ConfigAplikasi.panjangPinStaff,
+                  obscureText: sembunyikanPin,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) {
+                    if (errorDialog != null) {
+                      setModal(() => errorDialog = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'PIN Karyawan (4 digit) *',
+                    counterText: '',
+                    prefixIcon: const Icon(Icons.pin_outlined),
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setModal(() => sembunyikanPin = !sembunyikanPin),
+                      icon: Icon(
+                        sembunyikanPin
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                  ),
+                ),
+                if (errorDialog != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: TemaAplikasi.merahBahaya.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      errorDialog!,
+                      style: const TextStyle(
+                        color: TemaAplikasi.merahBahaya,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final nama = ctrlNama.text.trim();
+                    final pin = ctrlPin.text.trim();
+                    if (nama.isEmpty) {
+                      setModal(
+                        () => errorDialog = 'Nama karyawan wajib diisi.',
+                      );
+                      return;
+                    }
+                    if (pin.length != ConfigAplikasi.panjangPinStaff) {
+                      setModal(
+                        () => errorDialog = 'PIN karyawan wajib 4 digit angka.',
+                      );
+                      return;
+                    }
+                    Navigator.pop(ctx, (nama: nama, pin: pin));
+                  },
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: const Text('Verifikasi & Kirim Permintaan'),
+                ),
+              ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrlEmail.text.trim()),
-              child: const Text('Kirim Permintaan'),
-            ),
-          ],
         ),
-      );
-      if (emailKaryawan == null || emailKaryawan.isEmpty) return;
-    } else {
-      final konfirmasi = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Minta Kode Cabang?'),
-          content: Text(
-            'Kirim notifikasi ke Owner bahwa perangkat kasir di "${jejakNamaCabang ?? "Cabang Terakhir"}" meminta Kode Cabang?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Kirim Sekarang'),
-            ),
-          ],
-        ),
-      );
-      if (konfirmasi != true) return;
-    }
+      ),
+    );
+
+    if (dataInput == null || !mounted) return;
 
     setState(() => _sedangMintaKode = true);
     final res = await LayananAuth.instansi.mintaKodeKeOwner(
-      emailKaryawan: emailKaryawan,
+      namaKaryawan: dataInput.nama,
+      pinKaryawan: dataInput.pin,
     );
     if (!mounted) return;
     setState(() => _sedangMintaKode = false);
@@ -142,9 +223,7 @@ class _HalamanKodeStaffState extends State<HalamanKodeStaff> {
   }
 
   void _pesan(String teks) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(teks), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, teks);
   }
 
   @override
@@ -196,6 +275,7 @@ class _HalamanKodeStaffState extends State<HalamanKodeStaff> {
                       textCapitalization: TextCapitalization.characters,
                       maxLength: ConfigAplikasi.panjangKodeCabang,
                       textAlign: TextAlign.center,
+                      onChanged: (_) => setState(() {}),
                       inputFormatters: [
                         FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
                       ],
@@ -204,9 +284,19 @@ class _HalamanKodeStaffState extends State<HalamanKodeStaff> {
                         fontWeight: FontWeight.w800,
                         letterSpacing: 6,
                       ),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         hintText: 'A1B2C3',
                         counterText: '',
+                        suffixIcon: _ctrlKode.text.isNotEmpty
+                            ? IconButton(
+                                onPressed: () {
+                                  _ctrlKode.clear();
+                                  setState(() {});
+                                },
+                                tooltip: 'Hapus Kode',
+                                icon: const Icon(Icons.close_rounded),
+                              )
+                            : null,
                       ),
                     ),
                     const SizedBox(height: 18),

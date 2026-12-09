@@ -1,4 +1,4 @@
-/// Pengaturan metode pembayaran per Cabang (Tunai & QRIS Statis -> Dinamis).
+/// Pengaturan metode pembayaran per Cabang (Tunai & QRIS Statis).
 class PengaturanBayar {
   const PengaturanBayar({
     required this.cabangId,

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../backend/layanan/layanan_kasir.dart';
 import '../../backend/layanan/layanan_mirror.dart';
@@ -11,6 +10,8 @@ import '../../backend/model/model_pengaturan.dart';
 import '../../backend/model/model_transaksi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
+import '../komponen/tampilan_qris.dart';
 import 'halaman_bayar_sukses.dart';
 
 class HasilDetailPesanan {
@@ -63,6 +64,7 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
   PengaturanBayar? _pengaturanBayar;
   PengaturanStruk? _pengaturanStruk;
   String _metodeBayar = 'tunai';
+  String _tipePesanan = 'makan_di_tempat'; // 'makan_di_tempat' | 'bawa_pulang'
   bool _memuat = true;
   bool _sedangBayar = false;
 
@@ -148,8 +150,39 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
     );
   }
 
-  void _ubahJumlah(int indeks, int delta) {
+  Future<void> _ubahJumlah(int indeks, int delta) async {
+    if (indeks < 0 || indeks >= _items.length) return;
+
+    // Validasi: saat jumlah 1 dan klik minus (-), tampilkan konfirmasi hapus produk.
+    if (delta < 0 && _items[indeks].jumlah <= 1) {
+      final namaProduk = _items[indeks].namaProduk;
+      final yakin = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Hapus Produk?'),
+          content: Text(
+            'Apakah Anda yakin ingin menghapus "$namaProduk" dari keranjang?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: TemaAplikasi.merahBahaya,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Hapus'),
+            ),
+          ],
+        ),
+      );
+      if (yakin != true || !mounted) return;
+    }
+
     setState(() {
+      if (indeks >= _items.length) return;
       final baru = _items[indeks].jumlah + delta;
       if (baru <= 0) {
         _items.removeAt(indeks);
@@ -218,9 +251,14 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
-                          d.minimalBelanja > 0
-                              ? 'Min. belanja ${UtilKeamanan.formatRupiah(d.minimalBelanja)}'
-                              : 'Tanpa minimal belanja',
+                          [
+                            if (d.apakahPersen && d.maksimalPotongan > 0)
+                              'Maks. ${UtilKeamanan.formatRupiah(d.maksimalPotongan)}',
+                            if (d.minimalBelanja > 0)
+                              'Min. belanja ${UtilKeamanan.formatRupiah(d.minimalBelanja)}'
+                            else
+                              'Tanpa minimal belanja',
+                          ].join(' • '),
                         ),
                         onTap: memenuhi
                             ? () {
@@ -290,7 +328,9 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
   }
 
   Future<void> _sheetBayarTunai() async {
-    final ctrlUang = TextEditingController(text: _totalBayar.toString());
+    final ctrlUang = TextEditingController(
+      text: UtilKeamanan.formatRibuan(_totalBayar),
+    );
     int uangDiterima = _totalBayar;
 
     final konfirmasiUang = await showModalBottomSheet<int>(
@@ -331,6 +371,7 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                   TextField(
                     controller: ctrlUang,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FormatterRupiah()],
                     style: const TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
@@ -341,9 +382,7 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                     ),
                     onChanged: (v) {
                       setModal(() {
-                        uangDiterima =
-                            int.tryParse(v.replaceAll(RegExp(r'[^0-9]'), '')) ??
-                                0;
+                        uangDiterima = UtilKeamanan.parseRupiah(v);
                       });
                     },
                   ),
@@ -354,15 +393,15 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                     runSpacing: 8,
                     children: [
                       _chipNominal('Uang Pas', _totalBayar, (n) {
-                        ctrlUang.text = n.toString();
+                        ctrlUang.text = UtilKeamanan.formatRibuan(n);
                         setModal(() => uangDiterima = n);
                       }),
                       _chipNominal('Rp 50.000', 50000, (n) {
-                        ctrlUang.text = n.toString();
+                        ctrlUang.text = UtilKeamanan.formatRibuan(n);
                         setModal(() => uangDiterima = n);
                       }),
                       _chipNominal('Rp 100.000', 100000, (n) {
-                        ctrlUang.text = n.toString();
+                        ctrlUang.text = UtilKeamanan.formatRibuan(n);
                         setModal(() => uangDiterima = n);
                       }),
                     ],
@@ -436,13 +475,10 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
   Future<void> _sheetBayarQris() async {
     final bayar = _pengaturanBayar;
     if (bayar == null || !bayar.qrisSiapPakai) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Cabang belum mengatur QRIS Merchant. Atur lewat menu Pembayaran (Owner).',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      NotifikasiPopup.tampilkan(
+        context,
+        'Cabang belum mengatur QRIS Merchant. Atur lewat menu Pembayaran (Owner).',
+        tipe: TipePopup.peringatan,
       );
       return;
     }
@@ -458,7 +494,7 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
         namaBrand: widget.brand.nama,
         namaCabang: widget.cabang.nama,
         totalBayar: _totalBayar,
-        qrisDinamis: qrisStatis,
+        qrisStatis: qrisStatis,
         namaMerchantQris: bayar.namaMerchantQris,
       ),
     );
@@ -541,10 +577,9 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                       ),
                     ],
                   ),
-                  child: QrImageView(
+                  child: TampilanQris(
                     data: qrisStatis,
                     size: 230,
-                    backgroundColor: Colors.white,
                   ),
                 ),
               ),
@@ -658,13 +693,6 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: _kembaliKeStandbyDanKeluar,
           ),
-          actions: [
-            TextButton.icon(
-              onPressed: _items.isEmpty ? null : _tundaPending,
-              icon: const Icon(Icons.pause_circle_outline_rounded, size: 20),
-              label: const Text('Pending'),
-            ),
-          ],
         ),
         body: _memuat
             ? const Center(child: CircularProgressIndicator())
@@ -685,7 +713,7 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                           const SizedBox(height: 12),
                           OutlinedButton(
                             onPressed: _kembaliKeStandbyDanKeluar,
-                            child: const Text('Kembali ke Mesin Kasir'),
+                            child: const Text('Kembali ke Kasir'),
                           ),
                         ],
                       ),
@@ -697,16 +725,193 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                         child: ListView(
                           padding: const EdgeInsets.all(16),
                           children: [
-                            // Daftar item keranjang
+                            // CARD 1: Pilihan Makan di Tempat / Bawa Pulang
                             KartuKontainer(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              padding: const EdgeInsets.all(6),
+                              anak: LayoutBuilder(
+                                builder: (context, batas) {
+                                  final temaGelap =
+                                      Theme.of(context).brightness ==
+                                          Brightness.dark;
+                                  final warnaGaris = temaGelap
+                                      ? TemaAplikasi.garisGelap
+                                      : TemaAplikasi.garisTerang;
+                                  final setengah = batas.maxWidth / 2;
+                                  final makanDiTempat =
+                                      _tipePesanan == 'makan_di_tempat';
+                                  return SizedBox(
+                                    height: 44,
+                                    child: RepaintBoundary(
+                                      child: Stack(
+                                        children: [
+                                          AnimatedPositioned(
+                                            left:
+                                                makanDiTempat ? 0 : setengah,
+                                            top: 0,
+                                            bottom: 0,
+                                            width: setengah,
+                                            duration: const Duration(
+                                              milliseconds: 260,
+                                            ),
+                                            curve: Curves.fastOutSlowIn,
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: TemaAplikasi.biruUtama,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color: warnaGaris,
+                                                  width: 1.4,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: GestureDetector(
+                                                  behavior:
+                                                      HitTestBehavior.opaque,
+                                                  onTap: () => setState(
+                                                    () => _tipePesanan =
+                                                        'makan_di_tempat',
+                                                  ),
+                                                  child: Center(
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons
+                                                              .restaurant_rounded,
+                                                          size: 17,
+                                                          color: makanDiTempat
+                                                              ? Colors.white
+                                                              : (temaGelap
+                                                                  ? TemaAplikasi
+                                                                      .teksSekunderGelap
+                                                                  : TemaAplikasi
+                                                                      .teksSekunderTerang),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Text(
+                                                          'Makan di Tempat',
+                                                          style: TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                                makanDiTempat
+                                                                    ? FontWeight
+                                                                        .w800
+                                                                    : FontWeight
+                                                                        .w600,
+                                                            color: makanDiTempat
+                                                                ? Colors.white
+                                                                : (temaGelap
+                                                                    ? TemaAplikasi
+                                                                        .teksSekunderGelap
+                                                                    : TemaAplikasi
+                                                                        .teksSekunderTerang),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: GestureDetector(
+                                                  behavior:
+                                                      HitTestBehavior.opaque,
+                                                  onTap: () => setState(
+                                                    () => _tipePesanan =
+                                                        'bawa_pulang',
+                                                  ),
+                                                  child: Center(
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons
+                                                              .takeout_dining_outlined,
+                                                          size: 17,
+                                                          color: !makanDiTempat
+                                                              ? Colors.white
+                                                              : (temaGelap
+                                                                  ? TemaAplikasi
+                                                                      .teksSekunderGelap
+                                                                  : TemaAplikasi
+                                                                      .teksSekunderTerang),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Text(
+                                                          'Bawa Pulang',
+                                                          style: TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                                !makanDiTempat
+                                                                    ? FontWeight
+                                                                        .w800
+                                                                    : FontWeight
+                                                                        .w600,
+                                                            color:
+                                                                !makanDiTempat
+                                                                    ? Colors
+                                                                        .white
+                                                                    : (temaGelap
+                                                                        ? TemaAplikasi
+                                                                            .teksSekunderGelap
+                                                                        : TemaAplikasi
+                                                                            .teksSekunderTerang),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+
+                            const SizedBox(height: 14),
+
+                            // CARD 2 (TERPADU): Daftar Pesanan + Diskon + Total Bayar di bawah
+                            KartuKontainer(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
                               anak: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
+                                  const Padding(
+                                    padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                                    child: Text(
+                                      'Rincian Pesanan',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
                                   for (int i = 0; i < _items.length; i++) ...[
-                                    if (i > 0) const Divider(height: 1),
+                                    if (i > 0)
+                                      const Divider(
+                                        height: 1,
+                                        indent: 16,
+                                        endIndent: 16,
+                                      ),
                                     Padding(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
+                                        horizontal: 16,
                                         vertical: 10,
                                       ),
                                       child: Row(
@@ -718,9 +923,12 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                               children: [
                                                 Text(
                                                   _items[i].namaProduk,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: const TextStyle(
                                                     fontWeight: FontWeight.w700,
-                                                    fontSize: 15,
+                                                    fontSize: 14.5,
                                                   ),
                                                 ),
                                                 if (_items[i]
@@ -728,22 +936,26 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                                     .isNotEmpty)
                                                   Text(
                                                     _items[i].ringkasanVarian,
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                     style: const TextStyle(
-                                                      fontSize: 12.5,
+                                                      fontSize: 12,
                                                       color: TemaAplikasi
                                                           .teksSekunderTerang,
                                                     ),
                                                   ),
-                                                const SizedBox(height: 2),
+                                                const SizedBox(height: 3),
                                                 Text(
-                                                  UtilKeamanan.formatRupiah(
-                                                    _items[i].hargaPerItem,
-                                                  ),
+                                                  '${UtilKeamanan.formatRupiah(_items[i].hargaPerItem)}  •  Subtotal ${UtilKeamanan.formatRupiah(_items[i].subtotal)}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight: FontWeight.w700,
                                                     color:
                                                         TemaAplikasi.biruUtama,
-                                                    fontSize: 13,
+                                                    fontSize: 12.5,
                                                   ),
                                                 ),
                                               ],
@@ -753,11 +965,14 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               IconButton(
+                                                visualDensity:
+                                                    VisualDensity.compact,
                                                 onPressed: () =>
                                                     _ubahJumlah(i, -1),
                                                 icon: const Icon(
                                                   Icons
                                                       .remove_circle_outline_rounded,
+                                                  size: 22,
                                                 ),
                                               ),
                                               Text(
@@ -768,12 +983,15 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                                 ),
                                               ),
                                               IconButton(
+                                                visualDensity:
+                                                    VisualDensity.compact,
                                                 onPressed: () =>
                                                     _ubahJumlah(i, 1),
                                                 icon: const Icon(
                                                   Icons
                                                       .add_circle_outline_rounded,
                                                   color: TemaAplikasi.biruUtama,
+                                                  size: 22,
                                                 ),
                                               ),
                                             ],
@@ -782,52 +1000,121 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                       ),
                                     ),
                                   ],
-                                ],
-                              ),
-                            ),
 
-                            const SizedBox(height: 14),
-
-                            // Pilih Diskon
-                            KartuKontainer(
-                              saatDitekan: _pilihDiskon,
-                              anak: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.local_offer_outlined,
-                                    color: TemaAplikasi.biruUtama,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          _diskonDipilih == null
-                                              ? 'Pilih Diskon'
-                                              : 'Diskon: ${_diskonDipilih!.nama}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
+                                  // Diskon di antara Rincian Pesanan dan Total Bayar (masih 1 card)
+                                  const Divider(height: 20),
+                                  InkWell(
+                                    onTap: _pilihDiskon,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.local_offer_outlined,
+                                            color: TemaAplikasi.biruUtama,
+                                            size: 20,
                                           ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  _diskonDipilih == null
+                                                      ? 'Pilih Diskon'
+                                                      : 'Diskon: ${_diskonDipilih!.nama}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 14,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  _diskonDipilih == null
+                                                      ? 'Ketuk untuk memakai promo aktif'
+                                                      : 'Potongan -${UtilKeamanan.formatRupiah(_potongan)}',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    color: TemaAplikasi
+                                                        .hijauSukses,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const Icon(
+                                            Icons.chevron_right_rounded,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Total Bayar selalu di paling bawah Card 2
+                                  const Divider(height: 20),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      2,
+                                      16,
+                                      6,
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        _barisRingkasan(
+                                          'Subtotal',
+                                          UtilKeamanan.formatRupiah(_subtotal),
                                         ),
-                                        Text(
-                                          _diskonDipilih == null
-                                              ? 'Ketuk untuk memakai promo aktif cabang'
-                                              : 'Potongan -${UtilKeamanan.formatRupiah(_potongan)}',
-                                          style: const TextStyle(fontSize: 12.5),
+                                        if (_potongan > 0) ...[
+                                          const SizedBox(height: 6),
+                                          _barisRingkasan(
+                                            'Diskon (${_diskonDipilih?.nama ?? ""})',
+                                            '-${UtilKeamanan.formatRupiah(_potongan)}',
+                                            warnaNilai:
+                                                TemaAplikasi.hijauSukses,
+                                          ),
+                                        ],
+                                        const SizedBox(height: 10),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            const Text(
+                                              'Total Bayar',
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                            Text(
+                                              UtilKeamanan.formatRupiah(
+                                                _totalBayar,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.w900,
+                                                color: TemaAplikasi.biruUtama,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const Icon(Icons.chevron_right_rounded),
                                 ],
                               ),
                             ),
 
                             const SizedBox(height: 14),
 
-                            // Pilih Metode Bayar (Tunai / QRIS)
+                            // CARD 3: Metode Pembayaran (Tunai & QRIS tanpa "Bisa Offline")
                             KartuKontainer(
                               anak: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -848,7 +1135,6 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                           child: _TombolMetode(
                                             ikon: Icons.payments_outlined,
                                             label: 'Tunai',
-                                            sublabel: 'Bisa Offline',
                                             terpilih: _metodeBayar == 'tunai',
                                             aktif: true,
                                             saatDitekan: () => setState(
@@ -861,10 +1147,9 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                       Expanded(
                                         child: _TombolMetode(
                                           ikon: Icons.qr_code_2_rounded,
-                                          label: 'QRIS Statis',
-                                          sublabel: _bisaQris
-                                              ? 'Bisa Offline'
-                                              : 'Belum Diatur',
+                                          label: 'QRIS',
+                                          sublabel:
+                                              _bisaQris ? null : 'Belum Diatur',
                                           terpilih: _metodeBayar == 'qris',
                                           aktif: _bisaQris,
                                           saatDitekan: _bisaQris
@@ -879,74 +1164,66 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
                                 ],
                               ),
                             ),
-
-                            const SizedBox(height: 14),
-
-                            // Ringkasan Total
-                            KartuKontainer(
-                              anak: Column(
-                                children: [
-                                  _barisRingkasan(
-                                    'Subtotal',
-                                    UtilKeamanan.formatRupiah(_subtotal),
-                                  ),
-                                  if (_potongan > 0) ...[
-                                    const SizedBox(height: 6),
-                                    _barisRingkasan(
-                                      'Diskon (${_diskonDipilih?.nama ?? ""})',
-                                      '-${UtilKeamanan.formatRupiah(_potongan)}',
-                                      warnaNilai: TemaAplikasi.hijauSukses,
-                                    ),
-                                  ],
-                                  const Divider(height: 20),
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Text(
-                                        'Total Bayar',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      Text(
-                                        UtilKeamanan.formatRupiah(_totalBayar),
-                                        style: const TextStyle(
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w900,
-                                          color: TemaAplikasi.biruUtama,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
                           ],
                         ),
                       ),
 
-                      // Tombol Bayar Bawah
+                      // Tombol Bawah: Kiri = Pending (persegi panjang kecil), Kanan = Bayar (lebih panjang)
                       SafeArea(
                         top: false,
                         child: Container(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                          decoration: const BoxDecoration(
+                          decoration: BoxDecoration(
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? TemaAplikasi.permukaanGelap
+                                    : TemaAplikasi.permukaanTerang,
                             border: Border(
-                              top: BorderSide(color: TemaAplikasi.garisTerang),
+                              top: BorderSide(
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? TemaAplikasi.garisGelap
+                                    : TemaAplikasi.garisTerang,
+                                width: 1.8,
+                              ),
                             ),
                           ),
-                          child: ElevatedButton.icon(
-                            onPressed: _sedangBayar ? null : _mulaiPembayaran,
-                            icon: Icon(
-                              _metodeBayar == 'qris'
-                                  ? Icons.qr_code_scanner_rounded
-                                  : Icons.payments_rounded,
-                            ),
-                            label: Text(
-                              'Bayar ${UtilKeamanan.formatRupiah(_totalBayar)}',
-                            ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                height: 52,
+                                child: OutlinedButton.icon(
+                                  onPressed:
+                                      _sedangBayar ? null : _tundaPending,
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(112, 52),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.pause_circle_outline_rounded,
+                                    size: 19,
+                                  ),
+                                  label: const Text('Pending'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed:
+                                      _sedangBayar ? null : _mulaiPembayaran,
+                                  icon: Icon(
+                                    _metodeBayar == 'qris'
+                                        ? Icons.qr_code_2_rounded
+                                        : Icons.payments_rounded,
+                                  ),
+                                  label: Text(
+                                    'Bayar ${UtilKeamanan.formatRupiah(_totalBayar)}',
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -960,7 +1237,15 @@ class _HalamanDetailPesananState extends State<HalamanDetailPesanan> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: const TextStyle(fontSize: 14)),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14),
+          ),
+        ),
+        const SizedBox(width: 12),
         Text(
           nilai,
           style: TextStyle(
@@ -978,7 +1263,7 @@ class _TombolMetode extends StatelessWidget {
   const _TombolMetode({
     required this.ikon,
     required this.label,
-    required this.sublabel,
+    this.sublabel,
     required this.terpilih,
     required this.aktif,
     this.saatDitekan,
@@ -986,27 +1271,36 @@ class _TombolMetode extends StatelessWidget {
 
   final IconData ikon;
   final String label;
-  final String sublabel;
+  final String? sublabel;
   final bool terpilih;
   final bool aktif;
   final VoidCallback? saatDitekan;
 
   @override
   Widget build(BuildContext context) {
-    final warna = !aktif
-        ? Colors.grey
-        : (terpilih ? TemaAplikasi.biruUtama : TemaAplikasi.teksUtamaTerang);
+    final temaGelap = Theme.of(context).brightness == Brightness.dark;
+    final warnaAksen =
+        temaGelap ? const Color(0xFF60A5FA) : TemaAplikasi.biruUtama;
+    final warnaTeks = temaGelap
+        ? TemaAplikasi.teksUtamaGelap
+        : TemaAplikasi.teksUtamaTerang;
+    final warnaGaris =
+        temaGelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang;
+    final warna = !aktif ? Colors.grey : (terpilih ? warnaAksen : warnaTeks);
+
     return InkWell(
       onTap: saatDitekan,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
         decoration: BoxDecoration(
-          color: terpilih ? TemaAplikasi.biruMuda : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+          color: terpilih
+              ? (temaGelap ? const Color(0xFF1E3A5F) : TemaAplikasi.biruMuda)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: terpilih ? TemaAplikasi.biruUtama : TemaAplikasi.garisTerang,
-            width: terpilih ? 1.8 : 1.2,
+            color: terpilih ? warnaAksen : warnaGaris,
+            width: terpilih ? 2 : 1.4,
           ),
         ),
         child: Column(
@@ -1015,15 +1309,26 @@ class _TombolMetode extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               label,
-              style: TextStyle(fontWeight: FontWeight.w700, color: warna),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w800, color: warna),
             ),
-            Text(
-              sublabel,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: aktif ? TemaAplikasi.teksSekunderTerang : Colors.grey,
+            if (sublabel != null && sublabel!.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                sublabel!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: aktif
+                      ? (temaGelap
+                          ? TemaAplikasi.teksSekunderGelap
+                          : TemaAplikasi.teksSekunderTerang)
+                      : Colors.grey,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

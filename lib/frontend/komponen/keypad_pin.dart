@@ -5,7 +5,7 @@ import '../../config/tema_aplikasi.dart';
 
 /// Komponen input PIN responsif (mendukung 6 digit Owner maupun 4 digit Staff)
 /// dengan indikator titik, keypad angka ergonomis, dan tombol Submit + Cooldown.
-class KeypadPin extends StatelessWidget {
+class KeypadPin extends StatefulWidget {
   const KeypadPin({
     super.key,
     required this.pinSaatIni,
@@ -14,7 +14,6 @@ class KeypadPin extends StatelessWidget {
     required this.saatSubmit,
     required this.teksTombolSubmit,
     this.panjangPin = ConfigAplikasi.panjangPinOwner,
-    this.panjangDiterima,
     this.sedangMemuat = false,
     this.sisaCooldownDetik = 0,
     this.pesanError,
@@ -26,21 +25,20 @@ class KeypadPin extends StatelessWidget {
   final VoidCallback saatSubmit;
   final String teksTombolSubmit;
   final int panjangPin;
-
-  /// Jika diisi, tombol submit aktif saat panjang PIN ada di daftar ini.
-  /// Dipakai keypad shift: 4 digit karyawan atau 6 digit Super PIN Owner.
-  final List<int>? panjangDiterima;
   final bool sedangMemuat;
   final int sisaCooldownDetik;
   final String? pesanError;
 
+  @override
+  State<KeypadPin> createState() => _KeypadPinState();
+}
+
+class _KeypadPinState extends State<KeypadPin> {
+  bool _tampilkanPin = false;
+
   bool get _bisaSubmit {
-    if (sedangMemuat || sisaCooldownDetik > 0) return false;
-    final diterima = panjangDiterima;
-    if (diterima != null && diterima.isNotEmpty) {
-      return diterima.contains(pinSaatIni.length);
-    }
-    return pinSaatIni.length == panjangPin;
+    if (widget.sedangMemuat || widget.sisaCooldownDetik > 0) return false;
+    return widget.pinSaatIni.length == widget.panjangPin;
   }
 
   @override
@@ -54,58 +52,81 @@ class KeypadPin extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Kotak Indikator PIN (Responsif agar 6 digit tidak pernah overflow di layar kecil)
+        // Kotak Indikator PIN + Ikon Mata untuk lihat/sembunyikan angka PIN
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 336),
+          constraints: const BoxConstraints(maxWidth: 360),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(panjangPin, (indeks) {
-              final terisi = indeks < pinSaatIni.length;
-              return Expanded(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  height: 48,
-                  margin: EdgeInsets.symmetric(
-                    horizontal: panjangPin >= 6 ? 3.5 : 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: terisi
-                        ? (temaGelap
-                            ? const Color(0xFF1E3A5F)
-                            : TemaAplikasi.biruMuda)
-                        : (temaGelap
-                            ? TemaAplikasi.permukaanGelap
-                            : TemaAplikasi.permukaanTerang),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: terisi ? warnaUtama : warnaGaris,
-                      width: terisi ? 2 : 1.3,
+            children: [
+              ...List.generate(widget.panjangPin, (indeks) {
+                final terisi = indeks < widget.pinSaatIni.length;
+                final karakter = terisi ? widget.pinSaatIni[indeks] : '';
+                return Expanded(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    height: 48,
+                    margin: EdgeInsets.symmetric(
+                      horizontal: widget.panjangPin >= 6 ? 3 : 5,
                     ),
-                  ),
-                  child: Center(
-                    child: AnimatedScale(
-                      scale: terisi ? 1 : 0,
-                      duration: const Duration(milliseconds: 140),
-                      child: Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: warnaUtama,
-                          shape: BoxShape.circle,
-                        ),
+                    decoration: BoxDecoration(
+                      color: terisi
+                          ? (temaGelap
+                              ? const Color(0xFF1E3A5F)
+                              : TemaAplikasi.biruMuda)
+                          : (temaGelap
+                              ? TemaAplikasi.permukaanGelap
+                              : TemaAplikasi.permukaanTerang),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: terisi ? warnaUtama : warnaGaris,
+                        width: terisi ? 2 : 1.3,
                       ),
                     ),
+                    child: Center(
+                      child: terisi
+                          ? (_tampilkanPin
+                              ? Text(
+                                  karakter,
+                                  style: TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    color: warnaUtama,
+                                  ),
+                                )
+                              : Container(
+                                  width: 12,
+                                  height: 12,
+                                  decoration: BoxDecoration(
+                                    color: warnaUtama,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ))
+                          : const SizedBox.shrink(),
+                    ),
                   ),
+                );
+              }),
+              IconButton(
+                onPressed: () =>
+                    setState(() => _tampilkanPin = !_tampilkanPin),
+                tooltip: _tampilkanPin ? 'Sembunyikan PIN' : 'Tampilkan PIN',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  _tampilkanPin
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 21,
+                  color: warnaUtama,
                 ),
-              );
-            }),
+              ),
+            ],
           ),
         ),
 
         const SizedBox(height: 14),
 
         // Pesan Error atau Informasi Cooldown
-        if (pesanError != null && pesanError!.isNotEmpty)
+        if (widget.pesanError != null && widget.pesanError!.isNotEmpty)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -118,7 +139,7 @@ class KeypadPin extends StatelessWidget {
               ),
             ),
             child: Text(
-              pesanError!,
+              widget.pesanError!,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: temaGelap
@@ -137,8 +158,8 @@ class KeypadPin extends StatelessWidget {
           width: double.infinity,
           height: 50,
           child: ElevatedButton(
-            onPressed: _bisaSubmit ? saatSubmit : null,
-            child: sedangMemuat
+            onPressed: _bisaSubmit ? widget.saatSubmit : null,
+            child: widget.sedangMemuat
                 ? const SizedBox(
                     width: 22,
                     height: 22,
@@ -148,9 +169,9 @@ class KeypadPin extends StatelessWidget {
                     ),
                   )
                 : Text(
-                    sisaCooldownDetik > 0
-                        ? 'Tunggu $sisaCooldownDetik detik'
-                        : teksTombolSubmit,
+                    widget.sisaCooldownDetik > 0
+                        ? 'Tunggu ${widget.sisaCooldownDetik} detik'
+                        : widget.teksTombolSubmit,
                   ),
           ),
         ),
@@ -198,29 +219,29 @@ class KeypadPin extends StatelessWidget {
 
   Widget _tombolAngka(BuildContext context, String angka) {
     final temaGelap = Theme.of(context).brightness == Brightness.dark;
-    final latar = temaGelap
-        ? TemaAplikasi.permukaanGelap
-        : TemaAplikasi.permukaanTerang;
-    final garis =
-        temaGelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang;
 
-    return Material(
-      color: latar,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: garis, width: 1.2),
+    return Container(
+      decoration: TemaAplikasi.dekorasiBrutal(
+        temaGelap: temaGelap,
+        radius: 12,
+        tebalGaris: 1.6,
+        offsetBayangan: 2.5,
       ),
-      child: InkWell(
-        onTap: sedangMemuat ? null : () => saatTambahAngka(angka),
-        borderRadius: BorderRadius.circular(14),
-        child: SizedBox(
-          height: 52,
-          child: Center(
-            child: Text(
-              angka,
-              style: const TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.w700,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: widget.sedangMemuat ? null : () => widget.saatTambahAngka(angka),
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            height: 52,
+            child: Center(
+              child: Text(
+                angka,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ),
@@ -231,25 +252,27 @@ class KeypadPin extends StatelessWidget {
 
   Widget _tombolHapus(BuildContext context) {
     final temaGelap = Theme.of(context).brightness == Brightness.dark;
-    final latar = temaGelap
-        ? TemaAplikasi.permukaanGelap
-        : TemaAplikasi.biruMuda.withValues(alpha: 0.6);
-    final garis =
-        temaGelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang;
+    final latar = temaGelap ? const Color(0xFF1E3A5F) : TemaAplikasi.biruMuda;
 
-    return Material(
-      color: latar,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: garis, width: 1.2),
+    return Container(
+      decoration: TemaAplikasi.dekorasiBrutal(
+        temaGelap: temaGelap,
+        warnaLatar: latar,
+        radius: 12,
+        tebalGaris: 1.6,
+        offsetBayangan: 2.5,
       ),
-      child: InkWell(
-        onTap: sedangMemuat ? null : saatHapusAngka,
-        borderRadius: BorderRadius.circular(14),
-        child: const SizedBox(
-          height: 52,
-          child: Center(
-            child: Icon(Icons.backspace_outlined, size: 22),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: widget.sedangMemuat ? null : widget.saatHapusAngka,
+          borderRadius: BorderRadius.circular(12),
+          child: const SizedBox(
+            height: 52,
+            child: Center(
+              child: Icon(Icons.backspace_outlined, size: 22),
+            ),
           ),
         ),
       ),

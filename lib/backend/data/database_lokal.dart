@@ -18,7 +18,7 @@ class DatabaseLokal {
 
   static final DatabaseLokal instansi = DatabaseLokal._();
   static const String _namaDatabase = 'pos_app_lokal.db';
-  static const int _versiDatabase = 2;
+  static const int _versiDatabase = 3;
 
   Database? _db;
 
@@ -42,6 +42,13 @@ class DatabaseLokal {
       onUpgrade: (db, versiLama, versiBaru) async {
         if (versiLama < 2) {
           await _buatTabelOperasional(db);
+        }
+        if (versiLama < 3) {
+          try {
+            await db.execute(
+              'ALTER TABLE diskon ADD COLUMN maksimal_potongan INTEGER NOT NULL DEFAULT 0',
+            );
+          } catch (_) {}
         }
       },
     );
@@ -163,6 +170,7 @@ class DatabaseLokal {
         tipe TEXT NOT NULL,
         nilai INTEGER NOT NULL,
         minimal_belanja INTEGER NOT NULL DEFAULT 0,
+        maksimal_potongan INTEGER NOT NULL DEFAULT 0,
         aktif INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL DEFAULT 'aktif',
         cabang_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -726,6 +734,17 @@ class DatabaseLokal {
     );
   }
 
+  Future<void> hapusNotifikasiBerdasarkanIds(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    await db.delete(
+      'notifikasi',
+      where: 'id IN ($placeholders)',
+      whereArgs: ids,
+    );
+  }
+
   // =========================================================
   // BERSIHKAN DATA SAAT GANTI AKUN / LOGOUT STAFF
   // =========================================================
@@ -739,6 +758,8 @@ class DatabaseLokal {
         simpanJejakCabang ? await ambilNilaiSesi('nama_cabang_terakhir') : null;
     final jejakOwnerId =
         simpanJejakCabang ? await ambilNilaiSesi('owner_cabang_terakhir') : null;
+    final jejakKodeCabang =
+        simpanJejakCabang ? await ambilNilaiSesi('kode_cabang_terakhir') : null;
 
     await db.transaction((txn) async {
       await txn.delete('profil_owner');
@@ -779,6 +800,12 @@ class DatabaseLokal {
         await txn.insert('sesi_lokal', {
           'kunci': 'owner_cabang_terakhir',
           'nilai': jejakOwnerId,
+        });
+      }
+      if (jejakKodeCabang != null) {
+        await txn.insert('sesi_lokal', {
+          'kunci': 'kode_cabang_terakhir',
+          'nilai': jejakKodeCabang,
         });
       }
     });

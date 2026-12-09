@@ -22,7 +22,7 @@
 
 ## 2. Sistem Login & Autentikasi
 
-### A. Keamanan PIN Owner (Berlaku di Login, Super PIN, & Konfirmasi Hapus/Void)
+### A. Keamanan PIN Owner (Berlaku di Login & Konfirmasi Hapus/Void)
 
 - PIN Owner **6 digit** dan PIN Karyawan **4 digit** wajib disimpan dalam bentuk _hash_ (bukan teks polos) di Supabase dan SQLite.
 - **Aturan Percobaan & _Progressive Cooldown_:**
@@ -75,7 +75,7 @@
 - **Alur Login Awal HP Kasir:**
   1. Wajib **Online** saat pertama kali setup perangkat.
   2. Masukkan **6 karakter Kode Cabang**.
-  3. Sistem menarik data cabang, produk, daftar Staff aktif (_hash_ PIN), serta _hash_ **Super PIN Owner** ke SQLite → Masuk ke **Dashboard Staff (kondisi terkunci/blur)**.
+  3. Sistem menarik data cabang, produk, daftar Staff aktif (_hash_ PIN), 4 digit ke SQLite → Masuk ke **Dashboard Staff (kondisi terkunci/blur)**.
 
 ---
 
@@ -124,13 +124,13 @@ Jika Owner baru belum memiliki Brand dan Cabang:
   - **Logout (di Tab Akun):** Keluar sepenuhnya dari cabang dan kembali ke Halaman Masuk.
 - **Mode Owner:**
   - **Di HP Owner sendiri:** Pilih Brand & Cabang di Header → buka tab Mesin Kasir → **langsung terbuka dan siap transaksi** tanpa layar blur/PIN. Tersedia tombol _toggle_ sederhana **Mulai / Akhiri Shift** di pojok atas jika Owner ingin memisahkan laporan per shift.
-  - **Di HP Kasir Cabang (Super PIN):** Saat layar kasir blur, Owner tinggal _slide_ dan masukkan **PIN Owner 6 digit (Super PIN)**. Karyawan memasukkan **PIN pribadi 4 digit**. Keypad shift menerima kedua panjang tersebut.
+  - **Di HP Kasir Cabang:** Saat layar kasir blur, karyawan _slide_ dan memasukkan **PIN pribadi 4 digit** (tanpa Super PIN Owner).
 
 ---
 
 ## 6. Fitur Tab Home (Sisi Owner)
 
-Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi _"Halo, [Nama Owner]"_ beserta ringkasan singkat (omzet hari ini & status sinkronisasi), diikuti **7 menu utama**:
+Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi _"Halo, [Nama Owner]"_ beserta ringkasan singkat (omset hari ini & status sinkronisasi), diikuti **7 menu utama**:
 
 ### A. Kelola Brand & Cabang
 
@@ -195,13 +195,10 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 ### E. Pengaturan Pembayaran
 
 - **Akses:** Mengikuti **Cabang aktif di Header Layer 2**.
-- **Toggle Metode Bayar:** Aktif/nonaktifkan metode pembayaran **Tunai** dan **QRIS** untuk cabang tersebut.
-- **Setup QRIS Statis (Lokal — Gratis / 0 Biaya Admin):**
-  - Owner mengunggah gambar (dari galeri) atau _scan_ langsung **QRIS Statis Merchant** milik cabang (mendukung semua QRIS Merchant resmi dari **Bank** maupun **E-Wallet**).
-  - **Validasi Otomatis QRIS Merchant:** Aplikasi memverifikasi _payload_ EMVCo standar (`000201`, tag _Merchant Account Information_, mata uang Rupiah `5303360`, kode negara `5802ID`, dan validasi CRC16). Jika Owner mengunggah QR pribadi (_QR Minta_) atau QR non-merchant, sistem otomatis menolak dengan pesan peringatan.
-  - **Preview Nama Merchant:** Menampilkan nama merchant yang terbaca dari kode QRIS (misal: _"Terdeteksi: WARUNG KOPI SURABAYA"_) agar Owner yakin tidak salah unggah.
-  - **Tombol Test QRIS:** Memunculkan **QRIS Statis** untuk uji coba _scan_ senilai **Rp 1.000** (nominal diinput manual oleh pelanggan) agar Owner dapat langsung mengetes dari HP sendiri.
-  - **Catatan Informasi:** Menjelaskan bahwa metode ini gratis (0 biaya admin) dan konfirmasi status lunas dilakukan secara manual oleh kasir.
+- **Toggle Metode Bayar:** Aktif/nonaktifkan **Pembayaran Tunai** dan **Pembayaran QRIS** untuk cabang tersebut.
+- **Upload QR Code / QRIS:**
+  - Owner cukup mengunggah gambar QR Code / QRIS yang dimiliki langsung dari galeri (tanpa scan kamera maupun syarat khusus), serta dapat mengisi Nama Merchant QRIS (opsional).
+  - Gambar QRIS dikompres ringan secara lokal dan langsung ditampilkan di layar saat pelanggan memilih Pembayaran QRIS.
 
 ### F. Pengaturan Struk & Cetak
 
@@ -225,7 +222,7 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 ### G. Laporan Penjualan & Riwayat Transaksi
 
 - **Filter Periode & Cabang:** Dapat memilih **Per Hari (pilih tanggal), Per Minggu, Per Bulan, dan Per Tahun**, serta melihat **1 cabang aktif** atau **gabungan seluruh cabang** dalam 1 Brand.
-- **Visualisasi & Ringkasan:** Dilengkapi **Grafik** tren penjualan, ringkasan Total Omzet, Jumlah Transaksi, rincian **Tunai vs QRIS**, dan daftar Produk Terlaris.
+- **Visualisasi & Ringkasan:** Dilengkapi **Grafik** tren penjualan, ringkasan Total Omset, Jumlah Transaksi, rincian **Tunai vs QRIS**, dan daftar Produk Terlaris.
 - **Riwayat & Cetak Ulang Struk:**
   - Menampilkan daftar transaksi lengkap (jam, kasir, total, metode bayar).
   - **Cetak Ulang Struk** dibatasi maksimal **7 hari ke belakang** (transaksi lebih dari 7 hari tetap bisa dilihat detailnya, namun tombol cetak ulang nonaktif).
@@ -238,10 +235,10 @@ Di bagian paling atas Tab Home terdapat **Card Sapaan (_Greeting Card_)** berisi
 
 - **Card Sapaan (_Greeting Card_):** Menampilkan _"Halo, [Nama Kasir]"_ disertai info shift yang sedang berjalan (misal: _"Shift aktif sejak 08:00"_).
 - **Menu yang Tersedia untuk Staff:**
-  1. **Riwayat Transaksi (Shift / Cabang Ini):** Melihat daftar struk terbaru untuk **Cetak Ulang** (maks 7 hari) dan **Kirim Struk** (tanpa grafik omzet bulanan/tahunan).
+  1. **Riwayat Transaksi (Shift / Cabang Ini):** Melihat daftar struk terbaru untuk **Cetak Ulang** (maks 7 hari) dan **Kirim Struk** (tanpa grafik omset bulanan/tahunan).
   2. **Status Produk (Tersedia / Habis):** Hanya dapat mengubah _switch_ **Tersedia / Habis** saat barang mendadak kosong (tidak dapat menambah, mengedit harga, atau menghapus produk).
   3. **Pengaturan Printer Bluetooth:** Untuk _scan_, _reconnect_, dan _Test Print_ printer thermal.
-- **Menu yang Disembunyikan dari Staff:** Kelola Brand & Cabang, Kelola Karyawan, Kelola Diskon, Pengaturan Pembayaran, Desain Pengaturan Struk, Laporan Penjualan Lengkap, dan Void Transaksi (butuh Super PIN Owner).
+- **Menu yang Disembunyikan dari Staff:** Kelola Brand & Cabang, Kelola Karyawan, Kelola Diskon, Pengaturan Pembayaran, Desain Pengaturan Struk, Laporan Penjualan Lengkap, dan Void Transaksi (khusus Owner).
 
 ---
 

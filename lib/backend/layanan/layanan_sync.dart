@@ -191,6 +191,12 @@ class LayananSync {
     } catch (_) {}
 
     try {
+      final lokalNotifs = await _lokal.ambilNotifikasi(peran: 'owner');
+      final idSudahDibacaLokal = lokalNotifs
+          .where((n) => n.sudahDibaca)
+          .map((n) => n.id)
+          .toSet();
+
       final notifs = await _supabase
           .from('notifikasi')
           .select()
@@ -198,7 +204,23 @@ class LayananSync {
           .order('dibuat_pada', ascending: false)
           .limit(100);
       for (final row in notifs) {
-        await _lokal.simpanNotifikasi(NotifikasiApp.dariMap(row));
+        final item = NotifikasiApp.dariMap(row);
+        final sudahDibacaFinal =
+            item.sudahDibaca || idSudahDibacaLokal.contains(item.id);
+        await _lokal.simpanNotifikasi(
+          NotifikasiApp(
+            id: item.id,
+            ownerId: item.ownerId,
+            brandId: item.brandId,
+            cabangId: item.cabangId,
+            targetPeran: item.targetPeran,
+            judul: item.judul,
+            pesan: item.pesan,
+            tipe: item.tipe,
+            sudahDibaca: sudahDibacaFinal,
+            dibuatPada: item.dibuatPada,
+          ),
+        );
       }
     } catch (_) {}
   }
@@ -325,12 +347,6 @@ class LayananSync {
           ...Map<String, dynamic>.from(paket['cabang'] as Map),
           'sudah_tersinkron': true,
         }),
-      );
-    }
-    if (paket['super_pin_hash'] is String) {
-      await _lokal.simpanNilaiSesi(
-        'super_pin_owner_hash',
-        paket['super_pin_hash'] as String,
       );
     }
     if (paket['owner_id'] is String) {

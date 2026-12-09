@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -6,6 +8,7 @@ import 'backend/layanan/layanan_auth.dart';
 import 'config/config_aplikasi.dart';
 import 'config/tema_aplikasi.dart';
 import 'frontend/auth/halaman_masuk.dart';
+import 'frontend/komponen/notifikasi_popup.dart';
 import 'frontend/owner/dashboard_owner.dart';
 import 'frontend/staff/dashboard_staff.dart';
 
@@ -27,6 +30,23 @@ Future<void> main() async {
   final statusAwal = await LayananAuth.instansi.cekStatusAwal();
 
   runApp(AplikasiPos(statusAwal: statusAwal));
+}
+
+/// Scroll lembut (bouncing) di semua platform + mendukung drag mouse/stylus.
+class _PerilakuScrollAplikasi extends MaterialScrollBehavior {
+  const _PerilakuScrollAplikasi();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.trackpad,
+      };
 }
 
 class AplikasiPos extends StatelessWidget {
@@ -63,6 +83,22 @@ class AplikasiPos extends StatelessWidget {
           theme: TemaAplikasi.temaTerang(),
           darkTheme: TemaAplikasi.temaGelap(),
           themeMode: modeTema,
+          scrollBehavior: const _PerilakuScrollAplikasi(),
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: 0.9,
+            maxScaleFactor: 1.08,
+            // Ketuk area kosong untuk menutup keyboard (UX form lebih nyaman).
+            child: WadahNotifikasiPopup(
+              anak: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  final fokus = FocusManager.instance.primaryFocus;
+                  if (fokus != null && fokus.hasFocus) fokus.unfocus();
+                },
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          ),
           home: halamanAwal,
         );
       },

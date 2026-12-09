@@ -77,36 +77,38 @@ void main() {
     });
   });
 
-  group('Pengujian Validator & Konverter QRIS EMVCo', () {
-    test('QRIS Merchant valid terbaca nama merchant dan bisa dikonversi ke Dinamis', () {
-      final qrisStatis = UtilQris.buatContohQrisDemo('WARUNG KOPI SURABAYA');
-      final hasil = UtilQris.validasiQrisMerchant(qrisStatis);
-
-      expect(hasil.valid, isTrue);
-      expect(hasil.namaMerchant, equals('WARUNG KOPI SURABAYA'));
-
-      final qrisDinamis = UtilQris.buatQrisDinamis(
-        qrisStatis: qrisStatis,
-        nominalRupiah: 25000,
+  group('Pengujian Utilitas QRIS Statis (Bebas Gambar)', () {
+    test('Deteksi format gambar QRIS base64 (IMG_BASE64:)', () {
+      expect(UtilQris.apakahGambarQris('IMG_BASE64:abc123def456'), isTrue);
+      expect(UtilQris.apakahGambarQris('00020101021126...'), isFalse);
+      expect(UtilQris.apakahGambarQris(''), isFalse);
+      expect(
+        UtilQris.ekstrakBase64GambarQris('IMG_BASE64:abc123'),
+        equals('abc123'),
       );
-      final hasilDinamis = UtilQris.validasiQrisMerchant(qrisDinamis);
-      expect(hasilDinamis.valid, isTrue);
-      expect(qrisDinamis.contains('010212'), isTrue);
-      expect(qrisDinamis.contains('540525000'), isTrue);
     });
 
-    test('Menolak QR Minta pribadi (MCC 4829), QR non-EMVCo, atau CRC16 rusak', () {
-      expect(UtilQris.validasiQrisMerchant('https://contoh.com').valid, isFalse);
-
-      // Simulasi QR P2P Transfer / QR Minta (MCC 4829)
-      const isiPribadi =
-          '00020101021126250014ID.CO.QRIS.WWW01031235204482953033605802ID5910BUDI_MINTA6008SURABAYA6304';
-      final qrPribadi = '$isiPribadi${UtilQris.hitungCrc16(isiPribadi)}';
-      expect(UtilQris.validasiQrisMerchant(qrPribadi).valid, isFalse);
-
-      final qrisValid = UtilQris.buatContohQrisDemo('TOKO A');
-      final qrisRusak = '${qrisValid.substring(0, qrisValid.length - 4)}0000';
-      expect(UtilQris.validasiQrisMerchant(qrisRusak).valid, isFalse);
+    test('Waktu relatif notifikasi ("x menit lalu", "x jam lalu")', () {
+      final kini = DateTime.now();
+      expect(
+        UtilKeamanan.formatWaktuRelatif(
+          kini.subtract(const Duration(seconds: 20)).toIso8601String(),
+        ),
+        equals('Baru saja'),
+      );
+      expect(
+        UtilKeamanan.formatWaktuRelatif(
+          kini.subtract(const Duration(minutes: 5)).toIso8601String(),
+        ),
+        equals('5 menit lalu'),
+      );
+      expect(
+        UtilKeamanan.formatWaktuRelatif(
+          kini.subtract(const Duration(hours: 2, minutes: 3)).toIso8601String(),
+        ),
+        equals('2 jam lalu'),
+      );
+      expect(UtilKeamanan.formatWaktuRelatif(null), equals('-'));
     });
   });
 
@@ -140,6 +142,24 @@ void main() {
 
       expect(diskonNominal.hitungPotongan(10000), equals(10000));
       expect(diskonNominal.hitungPotongan(50000), equals(15000));
+
+      final diskonPersenMaks = Diskon(
+        id: 'd3',
+        brandId: 'b1',
+        ownerId: 'o1',
+        nama: 'Diskon 50% Maks 20rb',
+        tipe: 'persen',
+        nilai: 50,
+        minimalBelanja: 30000,
+        maksimalPotongan: 20000,
+        dibuatPada: '2026-12-08T00:00:00Z',
+        diperbaruiPada: '2026-12-08T00:00:00Z',
+      );
+      expect(diskonPersenMaks.hitungPotongan(25000), equals(0));
+      expect(diskonPersenMaks.hitungPotongan(30000), equals(15000));
+      expect(diskonPersenMaks.hitungPotongan(60000), equals(20000));
+      expect(UtilKeamanan.formatRibuan(15000), equals('15.000'));
+      expect(UtilKeamanan.parseRupiah('15.000'), equals(15000));
     });
   });
 }

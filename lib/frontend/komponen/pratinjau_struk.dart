@@ -159,22 +159,33 @@ class PratinjauStruk extends StatelessWidget {
             for (final item in daftarItem) ...[
               Text(
                 item.namaProduk,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               if (item.varianTerpilih.isNotEmpty)
                 Text(
                   '  + ${item.ringkasanVarian}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11),
                 ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    '  ${item.jumlah} x ${UtilKeamanan.formatRupiah(item.hargaPerItem)}',
-                    style: const TextStyle(fontSize: 11.5),
+                  Expanded(
+                    child: Text(
+                      '  ${item.jumlah} x ${UtilKeamanan.formatRupiah(item.hargaPerItem)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     UtilKeamanan.formatRupiah(item.subtotal),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ],
@@ -243,11 +254,25 @@ class PratinjauStruk extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Flexible(child: Text(kiri, style: const TextStyle(fontSize: 11.5))),
+        Flexible(
+          flex: 2,
+          child: Text(
+            kiri,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5),
+          ),
+        ),
         const SizedBox(width: 8),
-        Text(
-          kanan,
-          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+        Flexible(
+          flex: 3,
+          child: Text(
+            kanan,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+          ),
         ),
       ],
     );

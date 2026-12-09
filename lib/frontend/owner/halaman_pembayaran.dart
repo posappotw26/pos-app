@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../backend/layanan/layanan_toko.dart';
 import '../../backend/layanan/util_qris.dart';
 import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_pengaturan.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/kartu_kontainer.dart';
-import '../komponen/pemindai_qris.dart';
+import '../komponen/notifikasi_popup.dart';
+import '../komponen/tampilan_qris.dart';
 
 /// Halaman Pengaturan Pembayaran per Cabang:
-/// Toggle Tunai & QRIS, Upload Gambar QRIS dari Galeri, Scan Kamera Langsung,
-/// Validasi EMVCo QRIS Merchant otomatis, Preview Nama Merchant, & Test QRIS Rp 1.000.
+/// Toggle Tunai & QRIS Statis, Upload Gambar QRIS biasa dari Galeri (tanpa syarat),
+/// & Preview QRIS Statis.
 class HalamanPembayaran extends StatefulWidget {
   const HalamanPembayaran({
     super.key,
@@ -30,22 +31,22 @@ class HalamanPembayaran extends StatefulWidget {
 }
 
 class _HalamanPembayaranState extends State<HalamanPembayaran> {
-  final TextEditingController _ctrlPayload = TextEditingController();
   PengaturanBayar? _pengaturan;
-  HasilValidasiQris? _hasilValidasi;
   bool _memuat = true;
   bool _sedangBacaGambar = false;
   bool _sedangSimpan = false;
+  late TextEditingController _ctrlNamaMerchant;
 
   @override
   void initState() {
     super.initState();
+    _ctrlNamaMerchant = TextEditingController();
     _muatData();
   }
 
   @override
   void dispose() {
-    _ctrlPayload.dispose();
+    _ctrlNamaMerchant.dispose();
     super.dispose();
   }
 
@@ -55,36 +56,17 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
       ownerId: widget.ownerId,
     );
     if (!mounted) return;
-    _ctrlPayload.text = data.qrisStatisPayload;
+    _ctrlNamaMerchant.text = data.namaMerchantQris;
     setState(() {
       _pengaturan = data;
-      _hasilValidasi = data.qrisStatisPayload.isNotEmpty
-          ? UtilQris.validasiQrisMerchant(data.qrisStatisPayload)
-          : null;
       _memuat = false;
     });
   }
 
-  void _terapkanPayloadBaru(String teks, {bool aktifkanOtomatis = false}) {
-    final bersih = teks.trim();
-    _ctrlPayload.text = bersih;
-    if (bersih.isEmpty) {
-      setState(() => _hasilValidasi = null);
-      return;
-    }
-    final cek = UtilQris.validasiQrisMerchant(bersih);
-    setState(() {
-      _hasilValidasi = cek;
-      if (cek.valid && aktifkanOtomatis && _pengaturan != null) {
-        _pengaturan = _pengaturan!.salinDengan(
-          qrisAktif: true,
-          qrisStatisPayload: bersih,
-          namaMerchantQris: cek.namaMerchant,
-        );
-      }
-    });
-  }
+  bool get _adaQris =>
+      (_pengaturan?.qrisStatisPayload ?? '').trim().isNotEmpty;
 
+  /// Upload gambar QRIS biasa dari Galeri (bebas tanpa syarat).
   Future<void> _unggahGambarQrisDariGaleri() async {
     if (_sedangBacaGambar) return;
     final picker = ImagePicker();
@@ -92,63 +74,46 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
     if (file == null || !mounted) return;
 
     setState(() => _sedangBacaGambar = true);
-    final hasilDecode = await UtilQris.bacaQrDariFileGambar(file.path);
+    final hasil = await UtilQris.kompresGambarQrisStatis(file.path);
     if (!mounted) return;
     setState(() => _sedangBacaGambar = false);
 
-    if (hasilDecode == null || hasilDecode.isEmpty) {
-      _tampilkanPesan(
-        'Kode QR tidak terdeteksi dari gambar tersebut. Pastikan gambar QRIS jelas, terang, dan tidak terpotong.',
-      );
+    if (hasil == null || hasil.isEmpty) {
+      _tampilkanPesan('Gambar gagal dibaca. Coba pilih file gambar lain.');
       return;
     }
 
-    _terapkanPayloadBaru(hasilDecode, aktifkanOtomatis: true);
-    final cek = _hasilValidasi;
-    if (cek != null && cek.valid) {
-      _tampilkanPesan('QRIS Merchant "${cek.namaMerchant}" berhasil terbaca!');
-    } else if (cek != null) {
-      _tampilkanPesan(cek.pesan);
-    }
+    setState(() {
+      _pengaturan = _pengaturan!.salinDengan(
+        qrisStatisPayload: hasil,
+        qrisAktif: true,
+      );
+    });
+    _tampilkanPesan('Gambar QRIS berhasil diunggah. Tekan Simpan untuk menerapkan.');
   }
 
-  Future<void> _scanQrisViaKamera() async {
-    final hasilScan = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const PemindaiQris()),
-    );
-    if (hasilScan == null || hasilScan.isEmpty || !mounted) return;
-
-    _terapkanPayloadBaru(hasilScan, aktifkanOtomatis: true);
-    final cek = _hasilValidasi;
-    if (cek != null && cek.valid) {
-      _tampilkanPesan('QRIS Merchant "${cek.namaMerchant}" berhasil dipindai!');
-    } else if (cek != null) {
-      _tampilkanPesan(cek.pesan);
-    }
+  Future<void> _hapusQris() async {
+    final p = _pengaturan;
+    if (p == null) return;
+    setState(() {
+      _pengaturan = p.salinDengan(
+        qrisStatisPayload: '',
+        qrisAktif: false,
+        namaMerchantQris: '',
+      );
+      _ctrlNamaMerchant.clear();
+    });
   }
 
   Future<void> _simpan() async {
     final p = _pengaturan;
     if (p == null || _sedangSimpan) return;
 
-    final payload = _ctrlPayload.text.trim();
-    String namaMerchant = '';
-
-    if (p.qrisAktif && payload.isEmpty) {
+    if (p.qrisAktif && !_adaQris) {
       _tampilkanPesan(
-        'Unggah gambar atau scan QRIS Statis Merchant terlebih dahulu untuk mengaktifkan metode QRIS.',
+        'Unggah gambar QRIS terlebih dahulu untuk mengaktifkan metode QRIS.',
       );
       return;
-    }
-
-    if (payload.isNotEmpty) {
-      final cek = UtilQris.validasiQrisMerchant(payload);
-      setState(() => _hasilValidasi = cek);
-      if (!cek.valid) {
-        _tampilkanPesan(cek.pesan);
-        return;
-      }
-      namaMerchant = cek.namaMerchant;
     }
 
     if (!p.tunaiAktif && !p.qrisAktif) {
@@ -158,8 +123,7 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
 
     setState(() => _sedangSimpan = true);
     final terbaru = p.salinDengan(
-      qrisStatisPayload: payload,
-      namaMerchantQris: namaMerchant,
+      namaMerchantQris: _ctrlNamaMerchant.text.trim(),
     );
     final res = await LayananToko.instansi.simpanPengaturanBayar(terbaru);
     if (!mounted) return;
@@ -170,95 +134,23 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
     _tampilkanPesan(res.pesan);
   }
 
-  void _testQrisSeribu() {
-    final payload = _ctrlPayload.text.trim();
-    final cek = UtilQris.validasiQrisMerchant(payload);
-    if (!cek.valid) {
-      setState(() => _hasilValidasi = cek);
-      _tampilkanPesan(cek.pesan);
-      return;
-    }
-
-    // QRIS Statis: tampilkan QR merchant apa adanya untuk uji coba scan.
-    final qrisStatis = payload;
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(
-          'Test QRIS Statis',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              cek.namaMerchant,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                color: TemaAplikasi.biruUtama,
-                fontSize: 15,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Uji coba scan Rp 1.000',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: TemaAplikasi.garisTerang, width: 1.5),
-              ),
-              child: QrImageView(
-                data: qrisStatis,
-                size: 210,
-                backgroundColor: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Scan QR di atas menggunakan aplikasi Bank / E-Wallet Anda, lalu ketik nominal Rp 1.000. QR ini QRIS Statis: nominal diinput oleh pelanggan.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, height: 1.4),
-            ),
-          ],
-        ),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Selesai Test'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _tampilkanPesan(String pesan) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(pesan), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, pesan);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = _pengaturan;
-    final qrisValid = _hasilValidasi?.valid == true;
+    final temaGelap = Theme.of(context).brightness == Brightness.dark;
+    final warnaGaris =
+        temaGelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang;
+    final teksSekunder = temaGelap
+        ? TemaAplikasi.teksSekunderGelap
+        : TemaAplikasi.teksSekunderTerang;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Pembayaran • ${widget.cabang.nama}'),
+        title: const Text('Kelola Pembayaran'),
       ),
       body: _memuat || p == null
           ? const Center(child: CircularProgressIndicator())
@@ -268,6 +160,10 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      BannerKonteksToko(
+                        namaBrand: widget.brand.nama,
+                        namaCabang: widget.cabang.nama,
+                      ),
                       // 1. Toggle Metode Pembayaran Cabang
                       KartuKontainer(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -277,12 +173,16 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
                               secondary: Container(
                                 padding: const EdgeInsets.all(9),
                                 decoration: BoxDecoration(
-                                  color: TemaAplikasi.biruMuda,
+                                  color: temaGelap
+                                      ? const Color(0xFF1E3A5F)
+                                      : TemaAplikasi.biruMuda,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.payments_outlined,
-                                  color: TemaAplikasi.biruUtama,
+                                  color: temaGelap
+                                      ? const Color(0xFF60A5FA)
+                                      : TemaAplikasi.biruUtama,
                                 ),
                               ),
                               title: const Text(
@@ -290,7 +190,7 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                               subtitle: const Text(
-                                'Berjalan 100% offline dengan hitung kembalian otomatis',
+                                'Terima pembayaran tunai dengan hitung kembalian otomatis',
                                 style: TextStyle(fontSize: 12.5),
                               ),
                               value: p.tunaiAktif,
@@ -305,20 +205,24 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
                               secondary: Container(
                                 padding: const EdgeInsets.all(9),
                                 decoration: BoxDecoration(
-                                  color: TemaAplikasi.biruMuda,
+                                  color: temaGelap
+                                      ? const Color(0xFF1E3A5F)
+                                      : TemaAplikasi.biruMuda,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.qr_code_2_rounded,
-                                  color: TemaAplikasi.biruUtama,
+                                  color: temaGelap
+                                      ? const Color(0xFF60A5FA)
+                                      : TemaAplikasi.biruUtama,
                                 ),
                               ),
                               title: const Text(
-                                'QRIS Statis (0 Biaya Admin)',
+                                'Pembayaran QRIS',
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                               subtitle: const Text(
-                                'Ubah QRIS Statis cabang menjadi nominal otomatis',
+                                'Tampilkan gambar QRIS saat pelanggan membayar',
                                 style: TextStyle(fontSize: 12.5),
                               ),
                               value: p.qrisAktif,
@@ -333,327 +237,148 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
 
                       const SizedBox(height: 16),
 
-                      // 2. Kartu Setup QRIS Statis Merchant (Galeri & Kamera)
+                      // 2. Kartu Upload Gambar QRIS
                       KartuKontainer(
                         padding: const EdgeInsets.all(18),
                         anak: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             const Text(
-                              'Setup QRIS Statis Merchant',
+                              'QR Code / QRIS',
                               style: TextStyle(
                                 fontSize: 16.5,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              'Unggah gambar QRIS dari Galeri atau scan langsung cetakan QRIS Merchant resmi toko Anda (Bank / GoPay / DANA / OVO / ShopeePay, dll).',
-                              style: TextStyle(fontSize: 13, height: 1.45),
+                            Text(
+                              'Unggah gambar QR Code / QRIS yang Anda miliki. Gambar ini akan ditampilkan di layar saat pelanggan memilih Pembayaran QRIS.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 1.45,
+                                color: teksSekunder,
+                              ),
                             ),
                             const SizedBox(height: 16),
 
-                            // 2 Tombol Aksi Utama Simetris: Galeri & Kamera
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: ElevatedButton.icon(
-                                    onPressed: _sedangBacaGambar
-                                        ? null
-                                        : _unggahGambarQrisDariGaleri,
-                                    style: ElevatedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                    ),
-                                    icon: _sedangBacaGambar
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: Colors.white,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.photo_library_outlined,
-                                            size: 20,
-                                          ),
-                                    label: const Text('Upload Galeri'),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _sedangBacaGambar
-                                        ? null
-                                        : _scanQrisViaKamera,
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.qr_code_scanner_rounded,
-                                      size: 20,
-                                    ),
-                                    label: const Text('Scan Kamera'),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            if (_sedangBacaGambar) ...[
-                              const SizedBox(height: 14),
-                              const Center(
-                                child: Text(
-                                  'Membaca & memvalidasi kode QRIS dari gambar...',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: TemaAplikasi.biruUtama,
-                                  ),
-                                ),
-                              ),
-                            ],
-
-                            // Preview Hasil Validasi QRIS Merchant
-                            if (_hasilValidasi != null) ...[
-                              const SizedBox(height: 16),
+                            // Preview Gambar QRIS
+                            if (_adaQris) ...[
                               Container(
-                                padding: const EdgeInsets.all(14),
+                                padding: const EdgeInsets.all(16),
                                 decoration: BoxDecoration(
-                                  color: qrisValid
-                                      ? TemaAplikasi.biruMuda
-                                          .withValues(alpha: 0.45)
-                                      : TemaAplikasi.merahBahaya
-                                          .withValues(alpha: 0.08),
+                                  color: temaGelap
+                                      ? const Color(0xFF162235)
+                                      : TemaAplikasi.biruMuda
+                                          .withValues(alpha: 0.55),
                                   borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: qrisValid
-                                        ? TemaAplikasi.biruUtama
-                                        : TemaAplikasi.merahBahaya,
-                                    width: 1.4,
-                                  ),
                                 ),
-                                child: qrisValid
-                                    ? Row(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.all(6),
-                                            decoration: BoxDecoration(
-                                              color: Colors.white,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              border: Border.all(
-                                                color: TemaAplikasi.garisTerang,
-                                              ),
-                                            ),
-                                            child: QrImageView(
-                                              data: _ctrlPayload.text.trim(),
-                                              size: 76,
-                                              backgroundColor: Colors.white,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 14),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Row(
-                                                  children: [
-                                                    const Icon(
-                                                      Icons.verified_rounded,
-                                                      size: 17,
-                                                      color: TemaAplikasi
-                                                          .hijauSukses,
-                                                    ),
-                                                    const SizedBox(width: 5),
-                                                    const Expanded(
-                                                      child: Text(
-                                                        'QRIS Merchant Terverifikasi',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                          color: TemaAplikasi
-                                                              .hijauSukses,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Text(
-                                                  'Terdeteksi: ${_hasilValidasi!.namaMerchant}',
-                                                  style: const TextStyle(
-                                                    fontSize: 14.5,
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                ),
-                                                if (_hasilValidasi!
-                                                    .kotaMerchant.isNotEmpty)
-                                                  Text(
-                                                    'Kota: ${_hasilValidasi!.kotaMerchant}',
-                                                    style: const TextStyle(
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                const SizedBox(height: 3),
-                                                const Text(
-                                                  'EMVCo • IDR (360) • ID • CRC16 Valid',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w600,
-                                                    color:
-                                                        TemaAplikasi.biruUtama,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      )
-                                    : Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Icon(
-                                            Icons.error_outline_rounded,
-                                            color: TemaAplikasi.merahBahaya,
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                const Text(
-                                                  'QRIS Ditolak',
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.w800,
-                                                    color: TemaAplikasi
-                                                        .merahBahaya,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 2),
-                                                Text(
-                                                  _hasilValidasi!.pesan,
-                                                  style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                    height: 1.35,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
                                       ),
-                              ),
-                            ],
-
-                            const SizedBox(height: 14),
-
-                            // Tombol Test QRIS Rp 1.000
-                            OutlinedButton.icon(
-                              onPressed: qrisValid ? _testQrisSeribu : null,
-                              icon: const Icon(Icons.qr_code_2_rounded),
-                              label: const Text(
-                                'Test QRIS Statis (Rp 1.000)',
-                              ),
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            // Opsi lanjutan (input manual / simulasi demo) agar layar utama tetap bersih
-                            Theme(
-                              data: Theme.of(context).copyWith(
-                                dividerColor: Colors.transparent,
-                              ),
-                              child: ExpansionTile(
-                                tilePadding: EdgeInsets.zero,
-                                childrenPadding:
-                                    const EdgeInsets.only(top: 6, bottom: 4),
-                                title: const Text(
-                                  'Opsi Lanjutan (Payload Manual / Demo)',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: TemaAplikasi.biruUtama,
-                                  ),
+                                      child: TampilanQris(
+                                        data: p.qrisStatisPayload,
+                                        size: 180,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          Icons.verified_rounded,
+                                          size: 17,
+                                          color: TemaAplikasi.hijauSukses,
+                                        ),
+                                        SizedBox(width: 6),
+                                        Text(
+                                          'Gambar QRIS Siap Dipakai',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: TemaAplikasi.hijauSukses,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
                                 children: [
-                                  TextField(
-                                    controller: _ctrlPayload,
-                                    maxLines: 3,
-                                    onChanged: (v) => _terapkanPayloadBaru(v),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Payload EMVCo QRIS Statis',
-                                      hintText: '00020101021126...',
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _sedangBacaGambar
+                                          ? null
+                                          : _unggahGambarQrisDariGaleri,
+                                      icon: const Icon(
+                                        Icons.photo_library_outlined,
+                                        size: 19,
+                                      ),
+                                      label: const Text('Ganti Gambar'),
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      if (_ctrlPayload.text.isNotEmpty)
-                                        TextButton(
-                                          onPressed: () =>
-                                              _terapkanPayloadBaru(''),
-                                          style: TextButton.styleFrom(
-                                            foregroundColor:
-                                                TemaAplikasi.merahBahaya,
-                                          ),
-                                          child: const Text('Bersihkan'),
-                                        )
-                                      else
-                                        const SizedBox.shrink(),
-                                      TextButton.icon(
-                                        onPressed: () {
-                                          final contoh =
-                                              UtilQris.buatContohQrisDemo(
-                                            '${widget.brand.nama} ${widget.cabang.nama}',
-                                          );
-                                          _terapkanPayloadBaru(
-                                            contoh,
-                                            aktifkanOtomatis: true,
-                                          );
-                                        },
-                                        icon: const Icon(
-                                          Icons.auto_fix_high_rounded,
-                                          size: 17,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _hapusQris,
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            TemaAplikasi.merahBahaya,
+                                        side: const BorderSide(
+                                          color: TemaAplikasi.merahBahaya,
                                         ),
-                                        label: const Text('Gunakan QRIS Demo'),
                                       ),
-                                    ],
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 19,
+                                      ),
+                                      label: const Text('Hapus QRIS'),
+                                    ),
                                   ),
                                 ],
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
+                            ] else
+                              ElevatedButton.icon(
+                                onPressed: _sedangBacaGambar
+                                    ? null
+                                    : _unggahGambarQrisDariGaleri,
+                                icon: _sedangBacaGambar
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.upload_rounded,
+                                        size: 20,
+                                      ),
+                                label: Text(
+                                  _sedangBacaGambar
+                                      ? 'Memproses Gambar...'
+                                      : 'Upload Gambar QRIS',
+                                ),
+                              ),
 
-                      const SizedBox(height: 14),
+                            const SizedBox(height: 16),
 
-                      // 3. Catatan Informasi Gratis 0 Biaya Admin
-                      KartuKontainer(
-                        warnaLatar:
-                            TemaAplikasi.biruMuda.withValues(alpha: 0.45),
-                        anak: const Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.info_outline_rounded,
-                              color: TemaAplikasi.biruUtama,
-                            ),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'QRIS Statis ditampilkan apa adanya (QR merchant resmi) dan diproses 100% lokal tanpa biaya admin tambahan (Rp 0). Dana masuk langsung ke rekening merchant Anda, nominal diinput pelanggan, dan status lunas dikonfirmasi manual oleh kasir.',
-                                style: TextStyle(fontSize: 12.5, height: 1.45),
+                            // Nama Merchant (opsional)
+                            TextField(
+                              controller: _ctrlNamaMerchant,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                labelText: 'Nama Merchant QRIS (Opsional)',
+                                hintText: 'Misal: Toko Barokah',
+                                prefixIcon: Icon(Icons.storefront_outlined),
                               ),
                             ),
                           ],
@@ -668,14 +393,26 @@ class _HalamanPembayaranState extends State<HalamanPembayaran> {
                   top: false,
                   child: Container(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
+                      color: temaGelap
+                          ? TemaAplikasi.permukaanGelap
+                          : TemaAplikasi.permukaanTerang,
                       border: Border(
-                        top: BorderSide(color: TemaAplikasi.garisTerang),
+                        top: BorderSide(color: warnaGaris),
                       ),
                     ),
                     child: ElevatedButton.icon(
                       onPressed: _sedangSimpan ? null : _simpan,
-                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      icon: _sedangSimpan
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_outline_rounded),
                       label: const Text('Simpan Pengaturan Pembayaran'),
                     ),
                   ),

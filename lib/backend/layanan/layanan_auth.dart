@@ -42,13 +42,11 @@ class HasilAuth {
 class HasilVerifikasiShift {
   const HasilVerifikasiShift({
     required this.berhasil,
-    this.apakahSuperPin = false,
     this.karyawan,
     this.pesan = '',
   });
 
   final bool berhasil;
-  final bool apakahSuperPin;
   final Karyawan? karyawan;
   final String pesan;
 }
@@ -69,7 +67,7 @@ class StatusAwalAplikasi {
   final Cabang? cabangStaff;
 }
 
-/// Layanan autentikasi Owner (Google Sign-In Native + PIN) dan Staff (Kode Cabang + PIN Shift / Super PIN).
+/// Layanan autentikasi Owner (Google Sign-In Native + PIN) dan Staff (Kode Cabang + PIN Shift 4 digit).
 class LayananAuth {
   LayananAuth._();
 
@@ -461,6 +459,13 @@ class LayananAuth {
     required String pinLama,
     required String pinBaru,
   }) async {
+    if (pinBaru == pinLama) {
+      return const HasilAuth(
+        tipe: TipeHasilAuth.gagal,
+        pesan: 'PIN baru tidak boleh sama dengan PIN lama.',
+      );
+    }
+
     final cekLama = await verifikasiPinOwner(pinLama, aktifkanSesi: false);
     if (cekLama.tipe != TipeHasilAuth.suksesDashboard || cekLama.profil == null) {
       return cekLama;
@@ -637,18 +642,13 @@ class LayananAuth {
           await _lokal.simpanBrand(brand);
           await _lokal.simpanCabang(cabang);
 
-          if (respon['super_pin_hash'] is String) {
-            await _lokal.simpanNilaiSesi(
-              'super_pin_owner_hash',
-              respon['super_pin_hash'] as String,
-            );
-          }
           await _lokal.simpanNilaiSesi('staff_owner_id', cabang.ownerId);
           await _lokal.simpanNilaiSesi('staff_cabang_id', cabang.id);
           await _lokal.simpanNilaiSesi('staff_kode_aktif', cabang.kodeCabang);
           await _lokal.simpanNilaiSesi('id_cabang_terakhir', cabang.id);
           await _lokal.simpanNilaiSesi('nama_cabang_terakhir', cabang.nama);
           await _lokal.simpanNilaiSesi('owner_cabang_terakhir', cabang.ownerId);
+          await _lokal.simpanNilaiSesi('kode_cabang_terakhir', cabang.kodeCabang);
 
           if (respon['produk'] is List) {
             for (final p in respon['produk'] as List) {
@@ -698,12 +698,20 @@ class LayananAuth {
             cabangStaff: cabang,
           );
         }
+
+        // Server merespons namun kode tidak cocok (sudah diubah Owner / cabang nonaktif).
+        // Jangan fallback ke cache lokal agar kode lama tidak bisa dipakai login.
+        return HasilAuth(
+          tipe: TipeHasilAuth.gagal,
+          pesan:
+              'Kode Cabang "$kode" tidak valid atau sudah diubah oleh Owner.',
+        );
       } catch (_) {
-        // Lanjut cek fallback lokal (berguna jika diuji di 1 perangkat yang sama)
+        // Jika gagal terhubung ke server, cek fallback lokal (untuk uji 1 HP / gangguan jaringan).
       }
     }
 
-    // Fallback lokal jika cabang sudah ada di SQLite perangkat yang sama (untuk uji coba 1 HP)
+    // Fallback lokal jika offline atau cabang sudah ada di SQLite perangkat yang sama
     final cabangLokal = await _lokal.ambilCabangByKode(kode);
     if (cabangLokal != null) {
       final brands = await _lokal.ambilSemuaBrandAktif();
@@ -718,13 +726,6 @@ class LayananAuth {
           diperbaruiPada: cabangLokal.diperbaruiPada,
         ),
       );
-      final ownerLokal = await _lokal.ambilProfilOwner();
-      if (ownerLokal != null && ownerLokal.sudahAdaPin) {
-        await _lokal.simpanNilaiSesi(
-          'super_pin_owner_hash',
-          ownerLokal.pinHash!,
-        );
-      }
       await _lokal.simpanNilaiSesi('staff_owner_id', cabangLokal.ownerId);
       await _lokal.simpanNilaiSesi('staff_cabang_id', cabangLokal.id);
       await _lokal.simpanNilaiSesi('staff_kode_aktif', cabangLokal.kodeCabang);
@@ -733,6 +734,10 @@ class LayananAuth {
       await _lokal.simpanNilaiSesi(
         'owner_cabang_terakhir',
         cabangLokal.ownerId,
+      );
+      await _lokal.simpanNilaiSesi(
+        'kode_cabang_terakhir',
+        cabangLokal.kodeCabang,
       );
       await _lokal.aturSesiAktif(true, peran: 'staff');
 
@@ -751,38 +756,19 @@ class LayananAuth {
     );
   }
 
-  /// Verifikasi PIN pribadi Karyawan aktif (4 digit) atau Super PIN Owner (6 digit) secara 100% offline.
+  /// Verifikasi PIN pribadi Karyawan aktif (4 digit) secara 100% offline.
   Future<HasilVerifikasiShift> verifikasiPinShift({
     required String cabangId,
-    required String ownerId,
     required String pinInput,
   }) async {
-    if (pinInput.length != ConfigAplikasi.panjangPinStaff &&
-        pinInput.length != ConfigAplikasi.panjangPinOwner) {
+    if (pinInput.length != ConfigAplikasi.panjangPinStaff) {
       return const HasilVerifikasiShift(
         berhasil: false,
-        pesan: 'Masukkan 4 digit PIN Karyawan atau 6 digit Super PIN Owner.',
+        pesan: 'Masukkan 4 digit PIN Karyawan.',
       );
     }
 
-    // 1. Cek kecocokan dengan Super PIN Owner (6 digit)
-    final superPinHash = await _lokal.ambilNilaiSesi('super_pin_owner_hash');
-    if (pinInput.length == ConfigAplikasi.panjangPinOwner &&
-        superPinHash != null &&
-        superPinHash.isNotEmpty &&
-        UtilKeamanan.verifikasiPin(
-          pinInput: pinInput,
-          idPemilik: ownerId,
-          hashTersimpan: superPinHash,
-        )) {
-      return const HasilVerifikasiShift(
-        berhasil: true,
-        apakahSuperPin: true,
-        pesan: 'Akses Super PIN Owner diterima.',
-      );
-    }
-
-    // 2. Cek kecocokan dengan daftar Staff cabang di SQLite
+    // Cek kecocokan dengan daftar Staff cabang di SQLite
     final daftarKaryawan = await _lokal.ambilKaryawanCabang(cabangId);
     final hashInput = UtilKeamanan.hashPin(pinInput, cabangId);
 
@@ -792,7 +778,7 @@ class LayananAuth {
           return HasilVerifikasiShift(
             berhasil: false,
             pesan:
-                '${k.nama} sedang berstatus Cuti. PIN dinonaktifkan sementara oleh Owner.',
+                '${k.nama} sedang berstatus Nonaktif. PIN dinonaktifkan sementara oleh Owner.',
           );
         }
         return HasilVerifikasiShift(
@@ -809,37 +795,93 @@ class LayananAuth {
     );
   }
 
-  /// Fitur darurat "Minta Kode" dari halaman Login Staff (wajib online).
-  Future<HasilAuth> mintaKodeKeOwner({String? emailKaryawan}) async {
-    final online = await UtilKeamanan.cekKoneksiInternet();
-    if (!online) {
+  /// Fitur darurat "Minta Kode" dari halaman Login Staff.
+  /// Memverifikasi Nama Karyawan + PIN 4 digit terlebih dahulu sebelum mengirim
+  /// notifikasi permintaan kode ke Owner.
+  Future<HasilAuth> mintaKodeKeOwner({
+    required String namaKaryawan,
+    required String pinKaryawan,
+  }) async {
+    final namaBersih = namaKaryawan.trim();
+    final pinBersih = pinKaryawan.trim();
+    if (namaBersih.isEmpty || pinBersih.length != ConfigAplikasi.panjangPinStaff) {
       return const HasilAuth(
         tipe: TipeHasilAuth.gagal,
-        pesan: 'Fitur Minta Kode membutuhkan koneksi internet.',
+        pesan: 'Masukkan Nama Karyawan dan 4 digit PIN yang valid.',
       );
     }
 
     final jejakCabangId = await _lokal.ambilNilaiSesi('id_cabang_terakhir');
-    try {
-      await _supabase.rpc(
-        'minta_kode_cabang',
-        params: {
-          'p_cabang_id': jejakCabangId,
-          'p_email_karyawan': emailKaryawan?.trim().toLowerCase(),
-        },
-      );
-      return const HasilAuth(
-        tipe: TipeHasilAuth.suksesDashboard,
-        pesan:
-            'Permintaan Kode Cabang telah dikirim ke notifikasi Owner. Silakan tunggu konfirmasi Owner.',
-      );
-    } catch (e) {
-      return HasilAuth(
-        tipe: TipeHasilAuth.gagal,
-        pesan:
-            'Gagal mengirim permintaan kode. Pastikan email karyawan terdaftar atau hubungi Owner langsung.',
-      );
+    final online = await UtilKeamanan.cekKoneksiInternet();
+
+    if (online) {
+      try {
+        await _supabase.rpc(
+          'minta_kode_cabang',
+          params: {
+            'p_cabang_id': jejakCabangId,
+            'p_nama_karyawan': namaBersih,
+            'p_pin': pinBersih,
+          },
+        );
+        return const HasilAuth(
+          tipe: TipeHasilAuth.suksesDashboard,
+          pesan:
+              'Permintaan Kode Cabang telah dikirim ke notifikasi Owner. Tunggu Owner mengirimkan kode terbaru.',
+        );
+      } catch (e) {
+        final teksErr = e.toString().toLowerCase();
+        if (teksErr.contains('tidak cocok') ||
+            teksErr.contains('tidak ditemukan') ||
+            teksErr.contains('cuti')) {
+          return const HasilAuth(
+            tipe: TipeHasilAuth.gagal,
+            pesan:
+                'Nama atau PIN karyawan tidak cocok, atau karyawan sedang tidak aktif.',
+          );
+        }
+      }
     }
+
+    // Fallback lokal (khusus uji 1 HP jika data karyawan sudah tersimpan di SQLite)
+    if (jejakCabangId != null && jejakCabangId.isNotEmpty) {
+      final daftarK = await _lokal.ambilKaryawanCabang(jejakCabangId);
+      final hashInput = UtilKeamanan.hashPin(pinBersih, jejakCabangId);
+      for (final k in daftarK) {
+        if (k.aktif &&
+            k.nama.trim().toLowerCase() == namaBersih.toLowerCase() &&
+            k.pinHash == hashInput) {
+          final cabang = await _lokal.ambilCabangById(jejakCabangId);
+          final namaCabang = cabang?.nama ?? 'Cabang';
+          final infoEmail = k.email.isNotEmpty ? ' (${k.email})' : '';
+          await _lokal.simpanNotifikasi(
+            NotifikasiApp(
+              id: UtilKeamanan.buatUuid(),
+              ownerId: k.ownerId,
+              brandId: k.brandId,
+              cabangId: k.cabangId,
+              targetPeran: 'owner',
+              judul: 'Permintaan Kode Cabang',
+              pesan: '${k.nama}$infoEmail meminta Kode Cabang $namaCabang.',
+              tipe: 'minta_kode',
+              dibuatPada: DateTime.now().toIso8601String(),
+            ),
+          );
+          return const HasilAuth(
+            tipe: TipeHasilAuth.suksesDashboard,
+            pesan:
+                'Permintaan Kode Cabang telah dikirim ke notifikasi Owner.',
+          );
+        }
+      }
+    }
+
+    return HasilAuth(
+      tipe: TipeHasilAuth.gagal,
+      pesan: online
+          ? 'Nama atau PIN karyawan tidak cocok, atau belum terdaftar di cabang.'
+          : 'Fitur Minta Kode membutuhkan koneksi internet.',
+    );
   }
 
   Future<HasilAuth> keluarStaff({bool paksaAbaikanOffline = false}) async {

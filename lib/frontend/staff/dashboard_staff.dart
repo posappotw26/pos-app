@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../backend/data/database_lokal.dart';
 import '../../backend/layanan/layanan_auth.dart';
@@ -17,9 +18,13 @@ import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../auth/halaman_masuk.dart';
 import '../kasir/tampilan_kasir.dart';
+import '../komponen/dialog_ringkasan_shift.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/kartu_notifikasi.dart';
 import '../komponen/keypad_pin.dart';
+import '../komponen/latar_pola_aplikasi.dart';
 import '../komponen/navbar_mengambang.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../komponen/tombol_slide.dart';
 import '../komponen/tumpukan_tab.dart';
 import '../owner/halaman_laporan.dart';
@@ -29,7 +34,7 @@ import 'tab_akun_staff.dart';
 import 'tab_home_staff.dart';
 
 /// Dashboard Staff (HP Kasir) dengan kondisi default terkunci/blur + Slide "Buka Kasir".
-/// Mendukung PIN pribadi Karyawan aktif & Super PIN Owner, jeda 10 menit reset kode, & mode offline.
+/// Mendukung PIN pribadi Karyawan aktif (4 digit), jeda 10 menit reset kode, & mode offline.
 class DashboardStaff extends StatefulWidget {
   const DashboardStaff({
     super.key,
@@ -44,17 +49,19 @@ class DashboardStaff extends StatefulWidget {
   State<DashboardStaff> createState() => _DashboardStaffState();
 }
 
-class _DashboardStaffState extends State<DashboardStaff> {
+class _DashboardStaffState extends State<DashboardStaff>
+    with WidgetsBindingObserver {
   late Brand _brand;
   late Cabang _cabang;
   int _indeksTab = 1; // 0 = Mesin Kasir, 1 = Home (Default), 2 = Akun
   bool _terkunci = true;
 
   Karyawan? _karyawanBertugas;
-  bool _modeSuperPinOwner = false;
   ShiftKasir? _shiftAktif;
 
   bool _sedangOnline = true;
+  bool _sedangAutoSync = false;
+  Timer? _timerPantauKoneksi;
   int _jumlahPendingSync = 0;
   String? _terakhirSync;
   List<NotifikasiApp> _notifikasi = [];
@@ -63,17 +70,54 @@ class _DashboardStaffState extends State<DashboardStaff> {
   int _sisaJedaKodeDetik = 0;
   Timer? _timerJedaKode;
 
-  String get _namaKasirAktif => _modeSuperPinOwner
-      ? 'Owner (Super PIN)'
-      : (_karyawanBertugas?.nama ?? 'Kasir');
+  String get _namaKasirAktif => _karyawanBertugas?.nama ?? 'Kasir';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _brand = widget.brandAwal;
     _cabang = widget.cabangAwal;
     _muatStatus();
     _sinkronLatarBelakangTanpaNotif();
+    _mulaiPantauKoneksiOtomatis();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _cekKoneksiDanAutoSync();
+    }
+  }
+
+  void _mulaiPantauKoneksiOtomatis() {
+    _timerPantauKoneksi?.cancel();
+    _timerPantauKoneksi = Timer.periodic(
+      const Duration(seconds: 12),
+      (_) => _cekKoneksiDanAutoSync(),
+    );
+  }
+
+  Future<void> _cekKoneksiDanAutoSync() async {
+    if (_sedangAutoSync || !mounted) return;
+    final onlineSekarang = await UtilKeamanan.cekKoneksiInternet();
+    if (!mounted) return;
+
+    final baruKembaliOnline = !_sedangOnline && onlineSekarang;
+    final perluSyncAntrean = onlineSekarang && _jumlahPendingSync > 0;
+
+    if (onlineSekarang != _sedangOnline) {
+      setState(() => _sedangOnline = onlineSekarang);
+    }
+
+    if (baruKembaliOnline || perluSyncAntrean) {
+      _sedangAutoSync = true;
+      try {
+        await _sinkronLatarBelakangTanpaNotif();
+      } finally {
+        _sedangAutoSync = false;
+      }
+    }
   }
 
   Future<void> _sinkronLatarBelakangTanpaNotif() async {
@@ -114,6 +158,8 @@ class _DashboardStaffState extends State<DashboardStaff> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timerPantauKoneksi?.cancel();
     _timerJedaKode?.cancel();
     super.dispose();
   }
@@ -164,23 +210,19 @@ class _DashboardStaffState extends State<DashboardStaff> {
 
     if (hasil.status == StatusSyncStaff.kodeBerubah) {
       _mulaiCountdownJedaSepuluhMenit(hasil.waktuKodeDiubah ?? DateTime.now());
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            hasil.pesan ??
-                'Kode Cabang diubah Owner. Anda punya jeda 10 menit sebelum logout otomatis.',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      NotifikasiPopup.tampilkan(
+        context,
+        hasil.pesan ??
+            'Kode Cabang diubah Owner. Anda punya jeda 10 menit sebelum logout otomatis.',
+        tipe: TipePopup.peringatan,
+        durasi: const Duration(seconds: 5),
       );
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(hasil.pesan ?? 'Sinkronisasi selesai.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    NotifikasiPopup.tampilkan(
+      context,
+      hasil.pesan ?? 'Sinkronisasi selesai.',
     );
   }
 
@@ -251,20 +293,16 @@ class _DashboardStaffState extends State<DashboardStaff> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Masukkan 4 digit PIN Karyawan atau 6 digit Super PIN Owner.',
+                  'Masukkan 4 digit PIN Karyawan untuk memulai shift.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13),
                 ),
                 const SizedBox(height: 16),
                 KeypadPin(
                   pinSaatIni: pinInput,
-                  panjangPin: ConfigAplikasi.panjangPinOwner,
-                  panjangDiterima: const [
-                    ConfigAplikasi.panjangPinStaff,
-                    ConfigAplikasi.panjangPinOwner,
-                  ],
+                  panjangPin: ConfigAplikasi.panjangPinStaff,
                   saatTambahAngka: (a) {
-                    if (pinInput.length >= ConfigAplikasi.panjangPinOwner) {
+                    if (pinInput.length >= ConfigAplikasi.panjangPinStaff) {
                       return;
                     }
                     setModal(() {
@@ -282,7 +320,6 @@ class _DashboardStaffState extends State<DashboardStaff> {
                     setModal(() => memuat = true);
                     final cek = await LayananAuth.instansi.verifikasiPinShift(
                       cabangId: _cabang.id,
-                      ownerId: _cabang.ownerId,
                       pinInput: pinInput,
                     );
                     if (!ctx.mounted) return;
@@ -309,19 +346,17 @@ class _DashboardStaffState extends State<DashboardStaff> {
 
     if (!mounted) return;
 
-    if (hasil != null && hasil.berhasil) {
+    if (hasil != null && hasil.berhasil && hasil.karyawan != null) {
       final shift = await LayananKasir.instansi.mulaiShift(
         cabangId: _cabang.id,
         ownerId: _cabang.ownerId,
-        karyawanId: hasil.karyawan?.id,
-        namaKasir:
-            hasil.apakahSuperPin ? 'Owner (Super PIN)' : hasil.karyawan!.nama,
-        peran: hasil.apakahSuperPin ? 'owner' : 'staff',
+        karyawanId: hasil.karyawan!.id,
+        namaKasir: hasil.karyawan!.nama,
+        peran: 'staff',
       );
       if (!mounted) return;
       setState(() {
         _karyawanBertugas = hasil.karyawan;
-        _modeSuperPinOwner = hasil.apakahSuperPin;
         _shiftAktif = shift;
         _terkunci = false;
       });
@@ -329,27 +364,61 @@ class _DashboardStaffState extends State<DashboardStaff> {
     }
   }
 
-  /// Akhiri Shift: 100% offline, mengembalikan layar ke kondisi blur tanpa logout cabang.
+  /// Akhiri Shift: tampilkan ulasan ringkasan shift dulu, lalu jika OK akhiri shift
+  /// dan kembalikan layar ke kondisi terkunci (slide untuk buka kasir).
   Future<void> _akhiriShift() async {
     if (_shiftAktif != null) {
+      final ringkasan = await LayananKasir.instansi.hitungRingkasanShift(
+        _shiftAktif!,
+      );
+      if (!mounted) return;
+      final konfirmasi = await tampilkanDialogRingkasanShift(
+        context: context,
+        shift: _shiftAktif!,
+        ringkasan: ringkasan,
+        adalahStaff: true,
+      );
+      if (!konfirmasi || !mounted) return;
       await LayananKasir.instansi.akhiriShift(_shiftAktif!);
     }
     if (!mounted) return;
     setState(() {
       _shiftAktif = null;
       _karyawanBertugas = null;
-      _modeSuperPinOwner = false;
       _terkunci = true;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Shift diakhiri. Layar kasir dikunci untuk shift berikutnya.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    NotifikasiPopup.tampilkan(
+      context,
+      'Shift diakhiri. Layar kasir dikunci untuk shift berikutnya.',
+      tipe: TipePopup.info,
     );
   }
 
   Future<void> _logoutCabang() async {
+    final konfirmasi = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari Cabang?'),
+        content: Text(
+          'Apakah Anda yakin ingin keluar dari cabang ${_cabang.nama}? Anda perlu memasukkan Kode Cabang lagi untuk masuk kembali.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: TemaAplikasi.merahBahaya,
+            ),
+            child: const Text('Ya, Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (konfirmasi != true || !mounted) return;
+
     final res = await LayananAuth.instansi.keluarStaff();
     if (!mounted) return;
 
@@ -386,57 +455,269 @@ class _DashboardStaffState extends State<DashboardStaff> {
   }
 
   void _bukaNotifikasiStaff() {
+    // Salin kondisi "belum dibaca" agar penanda tetap tampil selama sheet terbuka.
+    final daftarTampil = List<NotifikasiApp>.from(_notifikasi);
+    final idTerpilih = <String>{};
+
     showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Notifikasi • ${_cabang.nama}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 10),
-              if (_notifikasi.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Center(child: Text('Belum ada notifikasi cabang.')),
-                )
-              else
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 320),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: _notifikasi.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final n = _notifikasi[i];
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          n.judul,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          '${n.pesan}\n${UtilKeamanan.formatWaktu(n.dibuatPada)}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      );
-                    },
+      isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final modePilih = idTerpilih.isNotEmpty;
+          final jumlahBelumDibaca =
+              daftarTampil.where((n) => !n.sudahDibaca).length;
+          final temaGelap = Theme.of(ctx).brightness == Brightness.dark;
+          final warnaLatarSheet = temaGelap
+              ? TemaAplikasi.permukaanGelap
+              : TemaAplikasi.permukaanTerang;
+          final warnaGarisSheet =
+              temaGelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang;
+
+          return BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+            child: Column(
+              children: [
+                // 30% area atas blur — ketuk untuk menutup
+                Expanded(
+                  flex: 3,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.pop(ctx),
+                    child: const SizedBox.expand(),
                   ),
                 ),
-            ],
-          ),
-        ),
+                // 70% area konten notifikasi
+                Expanded(
+                  flex: 7,
+                  child: Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: warnaLatarSheet,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(22),
+                      ),
+                      border: Border(
+                        top: BorderSide(color: warnaGarisSheet, width: 1),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 42,
+                                height: 5,
+                                margin: const EdgeInsets.only(bottom: 14),
+                                decoration: BoxDecoration(
+                                  color: warnaGarisSheet,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                              ),
+                            ),
+                            if (modePilih)
+                              Row(
+                                children: [
+                                  IconButton(
+                                    onPressed: () =>
+                                        setModal(() => idTerpilih.clear()),
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      '${idTerpilih.length} dipilih',
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: () async {
+                                      final hapusIds = idTerpilih.toList();
+                                      final konfirmasi = await showDialog<bool>(
+                                        context: ctx,
+                                        builder: (dCtx) => AlertDialog(
+                                          title: const Text('Hapus Notifikasi?'),
+                                          content: Text(
+                                            'Apakah Anda yakin ingin menghapus ${hapusIds.length} notifikasi terpilih?',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(dCtx, false),
+                                              child: const Text('Batal'),
+                                            ),
+                                            FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(dCtx, true),
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor:
+                                                    TemaAplikasi.merahBahaya,
+                                              ),
+                                              child: const Text('Hapus'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (konfirmasi != true) return;
+                                      await LayananToko.instansi
+                                          .hapusNotifikasi(hapusIds);
+                                      if (!ctx.mounted) return;
+                                      setModal(() {
+                                        daftarTampil.removeWhere(
+                                          (n) => hapusIds.contains(n.id),
+                                        );
+                                        idTerpilih.clear();
+                                      });
+                                    },
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: TemaAplikasi.merahBahaya,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Hapus'),
+                                  ),
+                                ],
+                              )
+                            else
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: const BoxDecoration(
+                                      color: TemaAplikasi.biruMuda,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Image.asset(
+                                        'assets/logo/notification.png',
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  const Expanded(
+                                    child: Text(
+                                      'Notifikasi Cabang',
+                                      style: TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _cabang.nama,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: TemaAplikasi.biruUtama,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            HeaderNotifikasi(
+                              jumlahBelumDibaca: jumlahBelumDibaca,
+                              total: daftarTampil.length,
+                            ),
+                            const SizedBox(height: 12),
+                            Expanded(
+                              child: daftarTampil.isEmpty
+                                  ? Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.notifications_off_outlined,
+                                            size: 44,
+                                            color: temaGelap
+                                                ? TemaAplikasi.teksSekunderGelap
+                                                : TemaAplikasi
+                                                    .teksSekunderTerang,
+                                          ),
+                                          const SizedBox(height: 10),
+                                          const Text(
+                                            'Belum ada notifikasi cabang.',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      itemCount: daftarTampil.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 8),
+                                      itemBuilder: (_, i) {
+                                        final notif = daftarTampil[i];
+                                        final dipilih =
+                                            idTerpilih.contains(notif.id);
+                                        return KartuNotifikasi(
+                                          notif: notif,
+                                          modePilih: modePilih,
+                                          terpilih: dipilih,
+                                          saatTekanLama: () {
+                                            HapticFeedback.mediumImpact();
+                                            setModal(() {
+                                              if (dipilih) {
+                                                idTerpilih.remove(notif.id);
+                                              } else {
+                                                idTerpilih.add(notif.id);
+                                              }
+                                            });
+                                          },
+                                          saatTekan: modePilih
+                                              ? () {
+                                                  setModal(() {
+                                                    if (dipilih) {
+                                                      idTerpilih
+                                                          .remove(notif.id);
+                                                    } else {
+                                                      idTerpilih.add(notif.id);
+                                                    }
+                                                  });
+                                                }
+                                              : null,
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
-    );
+    ).then((_) async {
+      await LayananToko.instansi.tandaiSemuaNotifikasiDibaca(
+        peran: 'staff',
+        cabangId: _cabang.id,
+      );
+      if (mounted) await _muatStatus();
+    });
   }
 
   @override
@@ -450,7 +731,8 @@ class _DashboardStaffState extends State<DashboardStaff> {
 
     return Scaffold(
       extendBody: true,
-      body: Stack(
+      body: LatarPolaAplikasi(
+        anak: Stack(
         children: [
           Column(
             children: [
@@ -465,80 +747,91 @@ class _DashboardStaffState extends State<DashboardStaff> {
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+                    child: Row(
                       children: [
-                        const Text(
-                          ConfigAplikasi.namaAplikasi,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        Image.asset(
+                          ConfigAplikasi.logoUntukTema(temaGelap),
+                          height: 30,
+                          fit: BoxFit.contain,
                         ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Container(
-                                height: 44,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: temaGelap
-                                      ? const Color(0xFF1E3A5F)
-                                      : TemaAplikasi.biruMuda,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: warnaGaris),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${_brand.nama} • ${_cabang.nama}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w800,
-                                        color: TemaAplikasi.biruTua,
-                                      ),
-                                    ),
-                                    Text(
-                                      _terkunci
-                                          ? 'Kasir Terkunci'
-                                          : 'Bertugas: $_namaKasirAktif',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 42),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
                             ),
-                            const SizedBox(width: 10),
-                            SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: OutlinedButton(
-                                onPressed: _bukaNotifikasiStaff,
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: Size.zero,
-                                  padding: EdgeInsets.zero,
-                                  side: BorderSide(color: warnaGaris),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                            decoration: BoxDecoration(
+                              color: temaGelap
+                                  ? const Color(0xFF1E3A5F)
+                                  : TemaAplikasi.biruMuda,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: warnaGaris),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${_brand.nama} • ${_cabang.nama}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w800,
+                                    color: temaGelap
+                                        ? const Color(0xFF93C5FD)
+                                        : TemaAplikasi.biruTua,
                                   ),
                                 ),
-                                child: const Icon(
-                                  Icons.notifications_outlined,
-                                  size: 21,
+                                const SizedBox(height: 1),
+                                Text(
+                                  _terkunci
+                                      ? 'Kasir Terkunci'
+                                      : 'Bertugas: $_namaKasirAktif',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.15,
+                                  ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 42,
+                          height: 42,
+                          child: OutlinedButton(
+                            onPressed: _bukaNotifikasiStaff,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: EdgeInsets.zero,
+                              side: BorderSide(color: warnaGaris),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
-                          ],
+                            child: Badge(
+                              isLabelVisible: _notifikasi
+                                  .any((n) => !n.sudahDibaca),
+                              label: Text(
+                                '${_notifikasi.where((n) => !n.sudahDibaca).length}',
+                              ),
+                              child: Image.asset(
+                                'assets/logo/notification.png',
+                                width: 20,
+                                height: 20,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -574,12 +867,13 @@ class _DashboardStaffState extends State<DashboardStaff> {
                       cabang: _cabang,
                       ownerId: _cabang.ownerId,
                       namaKasir: _namaKasirAktif,
-                      peranKasir: _modeSuperPinOwner ? 'owner' : 'staff',
+                      peranKasir: 'staff',
                       aktifDiTab: _indeksTab == 0,
                       shiftAktif: _shiftAktif,
                       saatTransaksiSelesai: _muatStatus,
                     ),
                     TabHomeStaff(
+                      saatRefresh: _sinkronLatarBelakangTanpaNotif,
                       namaKasir: _namaKasirAktif,
                       brand: _brand,
                       cabang: _cabang,
@@ -590,6 +884,7 @@ class _DashboardStaffState extends State<DashboardStaff> {
                           brand: _brand,
                           cabangAktif: _cabang,
                           modeStaffHanyaRiwayat: true,
+                          namaKasirFilter: _namaKasirAktif,
                         ),
                       ),
                       saatBukaStatusProduk: () => _bukaHalamanStaff(
@@ -618,14 +913,6 @@ class _DashboardStaffState extends State<DashboardStaff> {
                       jumlahPendingSync: _jumlahPendingSync,
                       terakhirSync: _terakhirSync,
                       saatSinkronisasi: _jalankanSinkronisasi,
-                      saatBukaPrinter: () => _bukaHalamanStaff(
-                        HalamanStruk(
-                          ownerId: _cabang.ownerId,
-                          brand: _brand,
-                          cabang: _cabang,
-                          modeStaffHanyaPrinter: true,
-                        ),
-                      ),
                       saatAkhiriShift: _akhiriShift,
                       saatLogout: _logoutCabang,
                     ),
@@ -684,7 +971,7 @@ class _DashboardStaffState extends State<DashboardStaff> {
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              'Geser tombol di bawah lalu masukkan PIN Karyawan (atau Super PIN Owner) untuk membuka kasir.',
+                              'Geser tombol di bawah lalu masukkan 4 digit PIN Karyawan untuk membuka kasir.',
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 13.5, height: 1.4),
                             ),
@@ -711,6 +998,7 @@ class _DashboardStaffState extends State<DashboardStaff> {
             ),
             ),
         ],
+      ),
       ),
       bottomNavigationBar: _terkunci
           ? null

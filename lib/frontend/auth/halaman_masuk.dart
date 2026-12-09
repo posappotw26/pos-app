@@ -6,17 +6,18 @@ import '../../backend/model/profil_owner.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/latar_pola_aplikasi.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../owner/dashboard_owner.dart';
 import 'halaman_buat_pin.dart';
 import 'halaman_kode_staff.dart';
 import 'halaman_layar_pelanggan.dart';
 import 'halaman_pin.dart';
 
-/// Halaman Masuk dinamis berdasarkan kondisi SQLite lokal:
-/// - SQLite kosong: Login dengan Google + Login dengan Kode (Karyawan).
-/// - SQLite terisi: Login dengan PIN (Owner) + email tersimpan,
-///   Masuk dengan Google / Ganti Akun, + Login dengan Kode (Karyawan).
-/// - Dilengkapi pintasan mode Layar Pelanggan (Mirror 2 Device).
+/// Halaman Masuk:
+/// - Owner: Login dengan PIN (jika akun tersimpan) & Login dengan Google.
+/// - Karyawan: Login dengan Kode Cabang.
+/// - Pintasan Mode Layar Pelanggan di bagian bawah.
 class HalamanMasuk extends StatefulWidget {
   const HalamanMasuk({super.key});
 
@@ -87,11 +88,10 @@ class _HalamanMasukState extends State<HalamanMasuk> {
         );
         return;
       case TipeHasilAuth.gagal:
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(hasil.pesan ?? 'Login Google gagal.'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        NotifikasiPopup.tampilkan(
+          context,
+          hasil.pesan ?? 'Login Google gagal.',
+          tipe: TipePopup.gagal,
         );
         return;
     }
@@ -138,6 +138,26 @@ class _HalamanMasukState extends State<HalamanMasuk> {
     );
   }
 
+  Widget _ikonGoogle({required bool gelap, required bool diTombolUtama}) {
+    return Container(
+      width: 26,
+      height: 26,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: gelap ? TemaAplikasi.garisGelap : TemaAplikasi.garisTerang,
+          width: 1.4,
+        ),
+      ),
+      child: Image.asset(
+        'assets/logo/google.png',
+        fit: BoxFit.contain,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final temaGelap = Theme.of(context).brightness == Brightness.dark;
@@ -146,47 +166,49 @@ class _HalamanMasukState extends State<HalamanMasuk> {
         : TemaAplikasi.teksSekunderTerang;
 
     return Scaffold(
-      body: SafeArea(
+      body: LatarPolaAplikasi(
+        anak: SafeArea(
         child: _sedangMuatAwal
             ? const Center(child: CircularProgressIndicator())
             : LayoutBuilder(
                 builder: (context, batas) {
                   return SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 24,
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        minHeight: batas.maxHeight - 40,
+                        minHeight: (batas.maxHeight - 48).clamp(0, double.infinity),
                       ),
                       child: Center(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 460),
+                          constraints: const BoxConstraints(maxWidth: 420),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Text(
-                                ConfigAplikasi.namaAplikasi,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.3,
-                                  color: temaGelap
-                                      ? const Color(0xFF60A5FA)
-                                      : TemaAplikasi.biruUtama,
+                              // Logo OPOS adaptif tema (tanpa background/hover, lebih besar)
+                              Center(
+                                child: Image.asset(
+                                  ConfigAplikasi.logoUntukTema(temaGelap),
+                                  height: 86,
+                                  fit: BoxFit.contain,
                                 ),
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               Text(
-                                'Aplikasi Kasir Modern & Offline-First',
+                                ConfigAplikasi.taglineAplikasi,
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 14.5,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
                                   color: teksSekunder,
                                 ),
                               ),
-                              const SizedBox(height: 28),
+                              const SizedBox(height: 24),
 
+                              // Kartu Login Utama
                               KartuKontainer(
                                 padding: const EdgeInsets.all(22),
                                 anak: Column(
@@ -197,6 +219,7 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                       _adaAkunOwnerLengkap
                                           ? 'Selamat Datang Kembali'
                                           : 'Masuk ke Aplikasi',
+                                      textAlign: TextAlign.center,
                                       style: const TextStyle(
                                         fontSize: 19,
                                         fontWeight: FontWeight.w800,
@@ -205,58 +228,29 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                     const SizedBox(height: 6),
                                     Text(
                                       _adaAkunOwnerLengkap
-                                          ? 'Pilih metode masuk yang Anda inginkan.'
+                                          ? 'Masuk cepat menggunakan PIN Owner atau akun Google Anda.'
                                           : 'Masuk sebagai Owner dengan Google atau sebagai Karyawan dengan Kode Cabang.',
+                                      textAlign: TextAlign.center,
                                       style: TextStyle(
                                         fontSize: 13.5,
                                         height: 1.4,
                                         color: teksSekunder,
                                       ),
                                     ),
-                                    const SizedBox(height: 22),
+                                    const SizedBox(height: 20),
 
                                     if (_adaAkunOwnerLengkap) ...[
-                                      ElevatedButton(
+                                      ElevatedButton.icon(
                                         onPressed: _sedangLoginGoogle
                                             ? null
                                             : _bukaLoginPin,
-                                        style: ElevatedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 14,
-                                            horizontal: 16,
-                                          ),
-                                          minimumSize:
-                                              const Size(double.infinity, 64),
+                                        icon: const Icon(
+                                          Icons.pin_outlined,
+                                          size: 20,
                                         ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(
-                                                  Icons.lock_open_rounded,
-                                                  size: 20,
-                                                ),
-                                                SizedBox(width: 8),
-                                                Text('Login dengan PIN (Owner)'),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 3),
-                                            Text(
-                                              _profilTersimpan!.email,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w400,
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.88),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        label: const Text('Login dengan PIN'),
                                       ),
-                                      const SizedBox(height: 12),
+                                      const SizedBox(height: 10),
                                       OutlinedButton.icon(
                                         onPressed: _sedangLoginGoogle
                                             ? null
@@ -270,12 +264,12 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                                   strokeWidth: 2,
                                                 ),
                                               )
-                                            : const Icon(
-                                                Icons.g_mobiledata_rounded,
-                                                size: 28,
+                                            : _ikonGoogle(
+                                                gelap: temaGelap,
+                                                diTombolUtama: false,
                                               ),
                                         label: const Text(
-                                          'Masuk dengan Google / Ganti Akun',
+                                          'Login dengan Google',
                                         ),
                                       ),
                                     ] else ...[
@@ -293,15 +287,15 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                                   color: Colors.white,
                                                 ),
                                               )
-                                            : const Icon(
-                                                Icons.g_mobiledata_rounded,
-                                                size: 30,
+                                            : _ikonGoogle(
+                                                gelap: temaGelap,
+                                                diTombolUtama: true,
                                               ),
                                         label: const Text('Login dengan Google'),
                                       ),
                                     ],
 
-                                    const SizedBox(height: 16),
+                                    const SizedBox(height: 18),
                                     Row(
                                       children: [
                                         const Expanded(child: Divider()),
@@ -310,9 +304,10 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                             horizontal: 12,
                                           ),
                                           child: Text(
-                                            'atau',
+                                            'atau Karyawan',
                                             style: TextStyle(
-                                              fontSize: 12.5,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
                                               color: teksSekunder,
                                             ),
                                           ),
@@ -320,31 +315,37 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                                         const Expanded(child: Divider()),
                                       ],
                                     ),
-                                    const SizedBox(height: 16),
+                                    const SizedBox(height: 18),
 
                                     OutlinedButton.icon(
                                       onPressed: _sedangLoginGoogle
                                           ? null
                                           : _bukaLoginKodeStaff,
-                                      icon: const Icon(Icons.badge_outlined),
-                                      label: const Text(
-                                        'Login dengan Kode (Karyawan)',
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    TextButton.icon(
-                                      onPressed: _sedangLoginGoogle
-                                          ? null
-                                          : _bukaLayarPelanggan,
                                       icon: const Icon(
-                                        Icons.tv_rounded,
-                                        size: 18,
+                                        Icons.badge_outlined,
+                                        size: 20,
                                       ),
                                       label: const Text(
-                                        'Mode Layar Pelanggan (Mirror 2 Device)',
+                                        'Login dengan Kode Cabang',
                                       ),
                                     ),
                                   ],
+                                ),
+                              ),
+
+                              const SizedBox(height: 16),
+
+                              // Pintasan Layar Pelanggan di luar kartu utama agar rapi
+                              Center(
+                                child: TextButton.icon(
+                                  onPressed: _sedangLoginGoogle
+                                      ? null
+                                      : _bukaLayarPelanggan,
+                                  icon: const Icon(
+                                    Icons.tv_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Mode Layar Pelanggan'),
                                 ),
                               ),
                             ],
@@ -355,6 +356,7 @@ class _HalamanMasukState extends State<HalamanMasuk> {
                   );
                 },
               ),
+        ),
       ),
     );
   }

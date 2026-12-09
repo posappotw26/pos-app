@@ -727,7 +727,7 @@ class LayananToko {
         jumlahCuti >= ConfigAplikasi.batasSlotCutiStaff) {
       return const HasilOperasi(
         sukses: false,
-        pesan: 'Slot Cuti sudah penuh (maksimal 2/2).',
+        pesan: 'Slot Karyawan Nonaktif sudah penuh (maksimal 2/2).',
       );
     }
     if (statusBaru == 'aktif' &&
@@ -735,7 +735,7 @@ class LayananToko {
       return const HasilOperasi(
         sukses: false,
         pesan:
-            'Slot Aktif sedang penuh (3/3). Pindahkan 1 karyawan aktif ke Cuti terlebih dahulu.',
+            'Slot Aktif sedang penuh (3/3). Nonaktifkan 1 karyawan aktif terlebih dahulu.',
       );
     }
 
@@ -755,7 +755,7 @@ class LayananToko {
     return HasilOperasi(
       sukses: true,
       pesan: statusBaru == 'cuti'
-          ? '${karyawan.nama} dipindahkan ke slot Cuti (PIN nonaktif sementara).'
+          ? '${karyawan.nama} dipindahkan ke Karyawan Nonaktif (PIN dinonaktifkan sementara).'
           : '${karyawan.nama} kembali aktif bertugas.',
       data: terbaru,
     );
@@ -915,5 +915,45 @@ class LayananToko {
       dataId: notif.id,
       payloadRemote: notif.keMapRemote(),
     );
+  }
+
+  /// Menandai seluruh notifikasi peran terkait sebagai sudah dibaca di SQLite
+  /// sekaligus menyinkronkan status `sudah_dibaca = true` ke Supabase (online/antrean)
+  /// agar tidak muncul lagi sebagai belum dibaca setelah logout/login ulang.
+  Future<void> tandaiSemuaNotifikasiDibaca({
+    required String peran,
+    String? cabangId,
+  }) async {
+    final belumDibaca = (await _lokal.ambilNotifikasi(
+      peran: peran,
+      cabangId: cabangId,
+    ))
+        .where((n) => !n.sudahDibaca)
+        .toList();
+
+    await _lokal.tandaiSemuaNotifikasiDibaca(peran);
+
+    for (final n in belumDibaca) {
+      await _kirimAtauAntre(
+        tabel: 'notifikasi',
+        aksi: 'update',
+        dataId: n.id,
+        payloadRemote: {'sudah_dibaca': true},
+      );
+    }
+  }
+
+  /// Menghapus daftar notifikasi terpilih di SQLite dan Supabase (online/antrean).
+  Future<void> hapusNotifikasi(List<String> ids) async {
+    if (ids.isEmpty) return;
+    await _lokal.hapusNotifikasiBerdasarkanIds(ids);
+    for (final id in ids) {
+      await _kirimAtauAntre(
+        tabel: 'notifikasi',
+        aksi: 'delete',
+        dataId: id,
+        payloadRemote: {'id': id},
+      );
+    }
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../backend/data/database_lokal.dart';
 import '../../backend/layanan/layanan_toko.dart';
@@ -6,7 +7,9 @@ import '../../backend/layanan/util_keamanan.dart';
 import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_diskon.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 
 /// Halaman Kelola Diskon / Promo milik Brand aktif.
 /// Kasir hanya bisa memilih diskon aktif yang dibuat Owner di halaman ini.
@@ -52,16 +55,26 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
 
   Future<void> _bukaFormDiskon({Diskon? diskonLama}) async {
     final ctrlNama = TextEditingController(text: diskonLama?.nama ?? '');
+    String tipe = diskonLama?.tipe ?? 'persen';
     final ctrlNilai = TextEditingController(
-      text: diskonLama != null ? diskonLama.nilai.toString() : '',
+      text: diskonLama != null
+          ? (diskonLama.apakahPersen
+              ? diskonLama.nilai.toString()
+              : UtilKeamanan.formatRibuan(diskonLama.nilai))
+          : '',
+    );
+    final ctrlMaksPotongan = TextEditingController(
+      text: diskonLama != null && diskonLama.maksimalPotongan > 0
+          ? UtilKeamanan.formatRibuan(diskonLama.maksimalPotongan)
+          : '',
     );
     final ctrlMin = TextEditingController(
       text: diskonLama != null && diskonLama.minimalBelanja > 0
-          ? diskonLama.minimalBelanja.toString()
+          ? UtilKeamanan.formatRibuan(diskonLama.minimalBelanja)
           : '',
     );
-    String tipe = diskonLama?.tipe ?? 'persen';
     bool aktif = diskonLama?.aktif ?? true;
+    bool sedangSimpan = false;
     final cabangDipilih = Set<String>.from(
       diskonLama != null && diskonLama.cabangIds.isNotEmpty
           ? diskonLama.cabangIds
@@ -107,26 +120,50 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
                     ButtonSegment(value: 'nominal', label: Text('Nominal (Rp)')),
                   ],
                   selected: {tipe},
-                  onSelectionChanged: (s) => setModal(() => tipe = s.first),
+                  onSelectionChanged: (s) {
+                    setModal(() {
+                      tipe = s.first;
+                      ctrlNilai.clear();
+                    });
+                  },
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: ctrlNilai,
                   keyboardType: TextInputType.number,
+                  inputFormatters: tipe == 'nominal'
+                      ? [FormatterRupiah()]
+                      : [FilteringTextInputFormatter.digitsOnly],
                   decoration: InputDecoration(
                     labelText: tipe == 'persen'
                         ? 'Persentase Diskon (1 - 100) *'
                         : 'Nominal Potongan (Rp) *',
+                    hintText: tipe == 'persen' ? 'Misal: 50' : 'Misal: 15.000',
                     prefixText: tipe == 'nominal' ? 'Rp ' : null,
                     suffixText: tipe == 'persen' ? '%' : null,
                   ),
                 ),
+                if (tipe == 'persen') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrlMaksPotongan,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FormatterRupiah()],
+                    decoration: const InputDecoration(
+                      labelText: 'Maksimal Potongan (Opsional)',
+                      hintText: 'Misal: 20.000 (kosongkan jika tanpa batas)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: ctrlMin,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [FormatterRupiah()],
                   decoration: const InputDecoration(
                     labelText: 'Minimal Belanja (Opsional)',
+                    hintText: 'Misal: 50.000',
                     prefixText: 'Rp ',
                   ),
                 ),
@@ -158,49 +195,73 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
                   ),
                 const SizedBox(height: 14),
                 ElevatedButton(
-                  onPressed: () async {
-                    final nama = ctrlNama.text.trim();
-                    final nilai = int.tryParse(ctrlNilai.text.trim()) ?? 0;
-                    final minBelanja = int.tryParse(ctrlMin.text.trim()) ?? 0;
-                    if (nama.isEmpty || nilai <= 0) return;
+                  onPressed: sedangSimpan
+                      ? null
+                      : () async {
+                          final nama = ctrlNama.text.trim();
+                          final nilai = UtilKeamanan.parseRupiah(ctrlNilai.text);
+                          final minBelanja =
+                              UtilKeamanan.parseRupiah(ctrlMin.text);
+                          final maksPotongan = tipe == 'persen'
+                              ? UtilKeamanan.parseRupiah(ctrlMaksPotongan.text)
+                              : 0;
+                          if (nama.isEmpty || nilai <= 0) return;
 
-                    final sekarang = DateTime.now().toIso8601String();
-                    final diskon = diskonLama == null
-                        ? Diskon(
-                            id: UtilKeamanan.buatUuid(),
-                            brandId: widget.brand.id,
-                            ownerId: widget.ownerId,
-                            nama: nama,
-                            tipe: tipe,
-                            nilai: tipe == 'persen' ? nilai.clamp(1, 100) : nilai,
-                            minimalBelanja: minBelanja,
-                            aktif: aktif,
-                            cabangIds: cabangDipilih.toList(),
-                            dibuatPada: sekarang,
-                            diperbaruiPada: sekarang,
-                          )
-                        : diskonLama.salinDengan(
-                            nama: nama,
-                            tipe: tipe,
-                            nilai: tipe == 'persen' ? nilai.clamp(1, 100) : nilai,
-                            minimalBelanja: minBelanja,
-                            aktif: aktif,
-                            cabangIds: cabangDipilih.toList(),
-                            diperbaruiPada: sekarang,
-                          );
+                          setModal(() => sedangSimpan = true);
+                          try {
+                            final sekarang = DateTime.now().toIso8601String();
+                            final diskon = diskonLama == null
+                                ? Diskon(
+                                    id: UtilKeamanan.buatUuid(),
+                                    brandId: widget.brand.id,
+                                    ownerId: widget.ownerId,
+                                    nama: nama,
+                                    tipe: tipe,
+                                    nilai: tipe == 'persen'
+                                        ? nilai.clamp(1, 100)
+                                        : nilai,
+                                    minimalBelanja: minBelanja,
+                                    maksimalPotongan: maksPotongan,
+                                    aktif: aktif,
+                                    cabangIds: cabangDipilih.toList(),
+                                    dibuatPada: sekarang,
+                                    diperbaruiPada: sekarang,
+                                  )
+                                : diskonLama.salinDengan(
+                                    nama: nama,
+                                    tipe: tipe,
+                                    nilai: tipe == 'persen'
+                                        ? nilai.clamp(1, 100)
+                                        : nilai,
+                                    minimalBelanja: minBelanja,
+                                    maksimalPotongan: maksPotongan,
+                                    aktif: aktif,
+                                    cabangIds: cabangDipilih.toList(),
+                                    diperbaruiPada: sekarang,
+                                  );
 
-                    final res = await LayananToko.instansi.simpanDiskon(diskon);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(res.pesan),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    await _muatData();
-                  },
-                  child: const Text('Simpan Diskon'),
+                            final res =
+                                await LayananToko.instansi.simpanDiskon(diskon);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (!mounted) return;
+                            NotifikasiPopup.tampilkan(context, res.pesan);
+                            await _muatData();
+                          } catch (_) {
+                            if (ctx.mounted) {
+                              setModal(() => sedangSimpan = false);
+                            }
+                          }
+                        },
+                  child: sedangSimpan
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Simpan Diskon'),
                 ),
                 if (diskonLama != null) ...[
                   const SizedBox(height: 10),
@@ -210,12 +271,7 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
                           await LayananToko.instansi.hapusDiskon(diskonLama);
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(res.pesan),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
+                      NotifikasiPopup.tampilkan(context, res.pesan);
                       await _muatData();
                     },
                     style: OutlinedButton.styleFrom(
@@ -237,7 +293,7 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Kelola Diskon • ${widget.brand.nama}')),
+      appBar: AppBar(title: const Text('Kelola Diskon')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _bukaFormDiskon(),
         backgroundColor: TemaAplikasi.biruUtama,
@@ -247,18 +303,29 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
       ),
       body: _memuat
           ? const Center(child: CircularProgressIndicator())
-          : _daftar.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Belum ada promo diskon.\nKasir hanya dapat memilih diskon aktif yang Anda buat di sini.',
-                      textAlign: TextAlign.center,
-                    ),
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: BannerKonteksToko(
+                    namaBrand: widget.brand.nama,
+                    namaCabang: widget.cabangAktif.nama,
+                    margin: const EdgeInsets.only(bottom: 4),
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                ),
+                Expanded(
+                  child: _daftar.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'Belum ada promo diskon.\nKasir hanya dapat memilih diskon aktif yang Anda buat di sini.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
                   itemCount: _daftar.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (_, i) {
@@ -295,9 +362,14 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
                                   ),
                                 ),
                                 Text(
-                                  d.minimalBelanja > 0
-                                      ? 'Min. belanja ${UtilKeamanan.formatRupiah(d.minimalBelanja)}'
-                                      : 'Tanpa minimal belanja',
+                                  [
+                                    if (d.apakahPersen && d.maksimalPotongan > 0)
+                                      'Maks. ${UtilKeamanan.formatRupiah(d.maksimalPotongan)}',
+                                    if (d.minimalBelanja > 0)
+                                      'Min. belanja ${UtilKeamanan.formatRupiah(d.minimalBelanja)}'
+                                    else
+                                      'Tanpa minimal belanja',
+                                  ].join(' • '),
                                   style: const TextStyle(fontSize: 12.5),
                                 ),
                               ],
@@ -318,6 +390,9 @@ class _HalamanDiskonState extends State<HalamanDiskon> {
                     );
                   },
                 ),
+                ),
+              ],
+            ),
     );
   }
 }

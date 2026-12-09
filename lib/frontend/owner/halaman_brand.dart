@@ -8,6 +8,7 @@ import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/dialog_pin_owner.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 
 /// Halaman Kelola Brand & Cabang (maks 3 Brand, maks 5 Cabang per Brand).
 /// Mendukung mode offline (sync queue), generate ulang kode, logout paksa, & hapus berlapis ala GitHub.
@@ -77,6 +78,7 @@ class _HalamanBrandState extends State<HalamanBrand> {
     final ctrlTelepon = TextEditingController();
     String kategori = _kategoriBawaan.first;
     int langkah = 1;
+    bool sedangSimpan = false;
     String? errorLokal;
 
     await showModalBottomSheet<void>(
@@ -184,53 +186,72 @@ class _HalamanBrandState extends State<HalamanBrand> {
                     ],
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: () async {
-                          if (langkah == 1) {
-                            if (ctrlNamaBrand.text.trim().isEmpty) {
-                              setModal(
-                                () => errorLokal = 'Nama Brand wajib diisi.',
-                              );
-                              return;
-                            }
-                            if (ctrlNamaCabang.text.trim().isEmpty) {
-                              ctrlNamaCabang.text =
-                                  '${ctrlNamaBrand.text.trim()} - Cabang 1';
-                            }
-                            setModal(() {
-                              langkah = 2;
-                              errorLokal = null;
-                            });
-                            return;
-                          }
+                        onPressed: sedangSimpan
+                            ? null
+                            : () async {
+                                if (langkah == 1) {
+                                  if (ctrlNamaBrand.text.trim().isEmpty) {
+                                    setModal(
+                                      () => errorLokal =
+                                          'Nama Brand wajib diisi.',
+                                    );
+                                    return;
+                                  }
+                                  if (ctrlNamaCabang.text.trim().isEmpty) {
+                                    ctrlNamaCabang.text =
+                                        '${ctrlNamaBrand.text.trim()} - Cabang 1';
+                                  }
+                                  setModal(() {
+                                    langkah = 2;
+                                    errorLokal = null;
+                                  });
+                                  return;
+                                }
 
-                          if (ctrlNamaCabang.text.trim().isEmpty ||
-                              ctrlAlamat.text.trim().isEmpty) {
-                            setModal(
-                              () => errorLokal =
-                                  'Nama Cabang dan Alamat wajib diisi.',
-                            );
-                            return;
-                          }
+                                if (ctrlNamaCabang.text.trim().isEmpty ||
+                                    ctrlAlamat.text.trim().isEmpty) {
+                                  setModal(
+                                    () => errorLokal =
+                                        'Nama Cabang dan Alamat wajib diisi.',
+                                  );
+                                  return;
+                                }
 
-                          final res = await LayananToko.instansi
-                              .buatBrandDenganCabangPertama(
-                            ownerId: widget.ownerId,
-                            namaBrand: ctrlNamaBrand.text,
-                            kategoriBrand: kategori,
-                            namaCabang: ctrlNamaCabang.text,
-                            alamatCabang: ctrlAlamat.text,
-                            teleponCabang: ctrlTelepon.text,
-                          );
-                          if (!ctx.mounted) return;
-                          Navigator.pop(ctx);
-                          _pesan(res.pesan);
-                          await _muatData();
-                        },
-                        child: Text(
-                          langkah == 1
-                              ? 'Lanjut Isi Cabang 1'
-                              : 'Simpan Brand & Cabang',
-                        ),
+                                setModal(() => sedangSimpan = true);
+                                try {
+                                  final res = await LayananToko.instansi
+                                      .buatBrandDenganCabangPertama(
+                                    ownerId: widget.ownerId,
+                                    namaBrand: ctrlNamaBrand.text,
+                                    kategoriBrand: kategori,
+                                    namaCabang: ctrlNamaCabang.text,
+                                    alamatCabang: ctrlAlamat.text,
+                                    teleponCabang: ctrlTelepon.text,
+                                  );
+                                  if (!ctx.mounted) return;
+                                  Navigator.pop(ctx);
+                                  _pesan(res.pesan);
+                                  await _muatData();
+                                } catch (_) {
+                                  if (ctx.mounted) {
+                                    setModal(() => sedangSimpan = false);
+                                  }
+                                }
+                              },
+                        child: sedangSimpan
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                langkah == 1
+                                    ? 'Lanjut Isi Cabang 1'
+                                    : 'Simpan Brand & Cabang',
+                              ),
                       ),
                     ),
                   ],
@@ -255,73 +276,94 @@ class _HalamanBrandState extends State<HalamanBrand> {
     );
     final ctrlAlamat = TextEditingController();
     final ctrlTelepon = TextEditingController();
+    bool sedangSimpan = false;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            4,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Tambah Cabang — ${brand.nama}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              4,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Tambah Cabang — ${brand.nama}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: ctrlNama,
-                decoration: const InputDecoration(labelText: 'Nama Cabang *'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrlAlamat,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Alamat Lengkap *',
+                const SizedBox(height: 14),
+                TextField(
+                  controller: ctrlNama,
+                  decoration: const InputDecoration(labelText: 'Nama Cabang *'),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrlTelepon,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'No. Telepon / WA (Opsional)',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrlAlamat,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alamat Lengkap *',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              ElevatedButton(
-                onPressed: () async {
-                  if (ctrlNama.text.trim().isEmpty ||
-                      ctrlAlamat.text.trim().isEmpty) {
-                    return;
-                  }
-                  final res = await LayananToko.instansi.tambahCabang(
-                    ownerId: widget.ownerId,
-                    brandId: brand.id,
-                    namaCabang: ctrlNama.text,
-                    alamatCabang: ctrlAlamat.text,
-                    teleponCabang: ctrlTelepon.text,
-                  );
-                  if (!ctx.mounted) return;
-                  Navigator.pop(ctx);
-                  _pesan(res.pesan);
-                  await _muatData();
-                },
-                child: const Text('Simpan Cabang'),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrlTelepon,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'No. Telepon / WA (Opsional)',
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ElevatedButton(
+                  onPressed: sedangSimpan
+                      ? null
+                      : () async {
+                          if (ctrlNama.text.trim().isEmpty ||
+                              ctrlAlamat.text.trim().isEmpty) {
+                            return;
+                          }
+                          setModal(() => sedangSimpan = true);
+                          try {
+                            final res = await LayananToko.instansi.tambahCabang(
+                              ownerId: widget.ownerId,
+                              brandId: brand.id,
+                              namaCabang: ctrlNama.text,
+                              alamatCabang: ctrlAlamat.text,
+                              teleponCabang: ctrlTelepon.text,
+                            );
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            _pesan(res.pesan);
+                            await _muatData();
+                          } catch (_) {
+                            if (ctx.mounted) {
+                              setModal(() => sedangSimpan = false);
+                            }
+                          }
+                        },
+                  child: sedangSimpan
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Simpan Cabang'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -810,9 +852,7 @@ class _HalamanBrandState extends State<HalamanBrand> {
   }
 
   void _pesan(String teks) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(teks), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, teks);
   }
 
   @override

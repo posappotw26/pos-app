@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../backend/data/database_lokal.dart';
@@ -9,6 +8,9 @@ import '../../backend/layanan/util_keamanan.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/latar_pola_aplikasi.dart';
+import '../komponen/notifikasi_popup.dart';
+import '../komponen/tampilan_qris.dart';
 
 /// Mode Layar Pelanggan / Mirror 2 Device (Supabase Realtime — Wajib Online).
 /// Masuk cukup dengan 6 karakter Kode Cabang (tanpa PIN shift).
@@ -112,9 +114,7 @@ class _HalamanLayarPelangganState extends State<HalamanLayarPelanggan> {
   }
 
   void _pesan(String teks) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(teks), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, teks);
   }
 
   @override
@@ -122,7 +122,8 @@ class _HalamanLayarPelangganState extends State<HalamanLayarPelanggan> {
     if (!_terhubung) {
       return Scaffold(
         appBar: AppBar(title: const Text('Layar Pelanggan (Mirror)')),
-        body: SafeArea(
+        body: LatarPolaAplikasi(
+          anak: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Center(
@@ -187,15 +188,43 @@ class _HalamanLayarPelangganState extends State<HalamanLayarPelanggan> {
             ),
           ),
         ),
+        ),
       );
     }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('$_namaBrand • $_namaCabang'),
+        title: Text(
+          '$_namaBrand • $_namaCabang',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           TextButton(
             onPressed: () async {
+              final yakin = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Putuskan Layar Pelanggan?'),
+                  content: const Text(
+                    'Sambungan live mirror ke kasir akan dihentikan.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Batal'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: TemaAplikasi.merahBahaya,
+                      ),
+                      child: const Text('Putuskan'),
+                    ),
+                  ],
+                ),
+              );
+              if (yakin != true) return;
               await _putuskanChannel();
               if (mounted) setState(() => _terhubung = false);
             },
@@ -326,7 +355,7 @@ class _HalamanLayarPelangganState extends State<HalamanLayarPelanggan> {
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 16),
-              if ((_dataLayar.qrisDinamis ?? '').isNotEmpty)
+              if ((_dataLayar.qrisStatis ?? '').isNotEmpty)
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -334,10 +363,9 @@ class _HalamanLayarPelangganState extends State<HalamanLayarPelanggan> {
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: TemaAplikasi.garisTerang, width: 2),
                   ),
-                  child: QrImageView(
-                    data: _dataLayar.qrisDinamis!,
+                  child: TampilanQris(
+                    data: _dataLayar.qrisStatis!,
                     size: 260,
-                    backgroundColor: Colors.white,
                   ),
                 ),
             ],

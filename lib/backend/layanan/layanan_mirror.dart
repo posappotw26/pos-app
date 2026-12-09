@@ -15,7 +15,7 @@ class DataMirrorPelanggan {
     this.namaDiskon,
     this.potonganDiskon = 0,
     this.totalBayar = 0,
-    this.qrisDinamis,
+    this.qrisStatis,
     this.namaMerchantQris,
     this.kembalian = 0,
   });
@@ -28,7 +28,7 @@ class DataMirrorPelanggan {
   final String? namaDiskon;
   final int potonganDiskon;
   final int totalBayar;
-  final String? qrisDinamis;
+  final String? qrisStatis;
   final String? namaMerchantQris;
   final int kembalian;
 
@@ -45,7 +45,7 @@ class DataMirrorPelanggan {
       namaDiskon: map['nama_diskon'] as String?,
       potonganDiskon: (map['potongan_diskon'] as num?)?.toInt() ?? 0,
       totalBayar: (map['total_bayar'] as num?)?.toInt() ?? 0,
-      qrisDinamis: map['qris_dinamis'] as String?,
+      qrisStatis: map['qris_statis'] as String?,
       namaMerchantQris: map['nama_merchant_qris'] as String?,
       kembalian: (map['kembalian'] as num?)?.toInt() ?? 0,
     );
@@ -61,7 +61,7 @@ class DataMirrorPelanggan {
       'nama_diskon': namaDiskon,
       'potongan_diskon': potonganDiskon,
       'total_bayar': totalBayar,
-      'qris_dinamis': qrisDinamis,
+      'qris_statis': qrisStatis,
       'nama_merchant_qris': namaMerchantQris,
       'kembalian': kembalian,
     };

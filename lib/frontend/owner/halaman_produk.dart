@@ -10,7 +10,9 @@ import '../../backend/layanan/util_qris.dart';
 import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_produk.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 
 /// Halaman Kelola Produk mengikuti Brand aktif di Header Layer 2.
 /// Tanpa sistem stok (pakai switch Tersedia/Habis), mendukung Foto terkompresi,
@@ -82,7 +84,9 @@ class _HalamanProdukState extends State<HalamanProduk> {
     final ctrlKategori =
         TextEditingController(text: produkLama?.kategori ?? 'Menu Utama');
     final ctrlHarga = TextEditingController(
-      text: produkLama != null ? produkLama.hargaDasar.toString() : '',
+      text: produkLama != null
+          ? UtilKeamanan.formatRibuan(produkLama.hargaDasar)
+          : '',
     );
     final ctrlDeskripsi =
         TextEditingController(text: produkLama?.deskripsi ?? '');
@@ -98,6 +102,7 @@ class _HalamanProdukState extends State<HalamanProduk> {
         : <String>{widget.cabangAktif.id};
     if (cabangAwal.isEmpty) cabangAwal.add(widget.cabangAktif.id);
     final cabangDipilih = Set<String>.from(cabangAwal);
+    bool sedangSimpan = false;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -151,11 +156,6 @@ class _HalamanProdukState extends State<HalamanProduk> {
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13.5,
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Otomatis dikompres ringan. Jika kosong, memakai inisial produk.',
-                              style: TextStyle(fontSize: 11.5),
                             ),
                             const SizedBox(height: 8),
                             Wrap(
@@ -238,17 +238,53 @@ class _HalamanProdukState extends State<HalamanProduk> {
                 TextField(
                   controller: ctrlKategori,
                   textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setModal(() {}),
                   decoration: const InputDecoration(
                     labelText: 'Kategori Produk *',
-                    hintText: 'Misal: Kopi, Snack, Kaos, Sepatu',
+                    hintText: 'Pilih di bawah atau ketik kategori baru',
                   ),
                 ),
+                if (_kategoriTersedia.length > 1) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: _kategoriTersedia
+                        .where((k) => k != 'Semua')
+                        .map((kat) {
+                      final terpilih = ctrlKategori.text.trim().toLowerCase() ==
+                          kat.toLowerCase();
+                      return ChoiceChip(
+                        label: Text(
+                          kat,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight:
+                                terpilih ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        selected: terpilih,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) {
+                          setModal(() {
+                            ctrlKategori.text = kat;
+                            ctrlKategori.selection = TextSelection.fromPosition(
+                              TextPosition(offset: kat.length),
+                            );
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: ctrlHarga,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [FormatterRupiah()],
                   decoration: const InputDecoration(
-                    labelText: 'Harga Dasar (Seragam per Produk) *',
+                    labelText: 'Harga Produk *',
+                    hintText: 'Misal: 15.000',
                     prefixText: 'Rp ',
                   ),
                 ),
@@ -274,11 +310,14 @@ class _HalamanProdukState extends State<HalamanProduk> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Grup Varian / Opsi Kustom',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                          const Expanded(
+                            child: Text(
+                              'Pilihan Varian (Opsional)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
                           TextButton.icon(
                             onPressed: () async {
@@ -293,14 +332,14 @@ class _HalamanProdukState extends State<HalamanProduk> {
                                   const EdgeInsets.symmetric(horizontal: 8),
                             ),
                             icon: const Icon(Icons.add_rounded, size: 18),
-                            label: const Text('Tambah Grup'),
+                            label: const Text('Tambah Varian'),
                           ),
                         ],
                       ),
                       if (varianEdit.isEmpty)
                         const Text(
-                          'Opsional — tambahkan jika produk memiliki pilihan Suhu, Ukuran, Topping, dll.',
-                          style: TextStyle(fontSize: 12.5),
+                          'Tambahkan jika produk punya pilihan seperti Rasa, Ukuran, Suhu (Panas/Dingin), atau Topping.',
+                          style: TextStyle(fontSize: 12.5, height: 1.4),
                         )
                       else
                         for (int i = 0; i < varianEdit.length; i++)
@@ -443,63 +482,86 @@ class _HalamanProdukState extends State<HalamanProduk> {
 
                 const SizedBox(height: 18),
                 ElevatedButton(
-                  onPressed: () async {
-                    final nama = ctrlNama.text.trim();
-                    final harga = int.tryParse(
-                          ctrlHarga.text.replaceAll(RegExp(r'[^0-9]'), ''),
-                        ) ??
-                        0;
-                    if (nama.isEmpty) {
-                      setModal(() => errorForm = 'Nama produk wajib diisi.');
-                      return;
-                    }
-                    if (harga <= 0) {
-                      setModal(
-                        () => errorForm = 'Harga dasar harus lebih dari Rp 0.',
-                      );
-                      return;
-                    }
+                  onPressed: sedangSimpan
+                      ? null
+                      : () async {
+                          final nama = ctrlNama.text.trim();
+                          final harga = int.tryParse(
+                                ctrlHarga.text
+                                    .replaceAll(RegExp(r'[^0-9]'), ''),
+                              ) ??
+                              0;
+                          if (nama.isEmpty) {
+                            setModal(
+                              () => errorForm = 'Nama produk wajib diisi.',
+                            );
+                            return;
+                          }
+                          if (harga <= 0) {
+                            setModal(
+                              () => errorForm =
+                                  'Harga dasar harus lebih dari Rp 0.',
+                            );
+                            return;
+                          }
 
-                    final sekarang = DateTime.now().toIso8601String();
-                    final produk = produkLama == null
-                        ? Produk(
-                            id: UtilKeamanan.buatUuid(),
-                            brandId: widget.brand.id,
-                            ownerId: widget.ownerId,
-                            nama: nama,
-                            kategori: ctrlKategori.text.trim().isEmpty
-                                ? 'Menu Utama'
-                                : ctrlKategori.text.trim(),
-                            hargaDasar: harga,
-                            deskripsi: ctrlDeskripsi.text.trim(),
-                            fotoBase64: fotoBase64,
-                            tersedia: true,
-                            daftarVarian: varianEdit,
-                            cabangIds: cabangDipilih.toList(),
-                            dibuatPada: sekarang,
-                            diperbaruiPada: sekarang,
-                          )
-                        : produkLama.salinDengan(
-                            nama: nama,
-                            kategori: ctrlKategori.text.trim().isEmpty
-                                ? 'Menu Utama'
-                                : ctrlKategori.text.trim(),
-                            hargaDasar: harga,
-                            deskripsi: ctrlDeskripsi.text.trim(),
-                            fotoBase64: fotoBase64,
-                            hapusFoto: fotoBase64 == null,
-                            daftarVarian: varianEdit,
-                            cabangIds: cabangDipilih.toList(),
-                            diperbaruiPada: sekarang,
-                          );
+                          setModal(() => sedangSimpan = true);
+                          try {
+                            final sekarang = DateTime.now().toIso8601String();
+                            final produk = produkLama == null
+                                ? Produk(
+                                    id: UtilKeamanan.buatUuid(),
+                                    brandId: widget.brand.id,
+                                    ownerId: widget.ownerId,
+                                    nama: nama,
+                                    kategori: ctrlKategori.text.trim().isEmpty
+                                        ? 'Menu Utama'
+                                        : ctrlKategori.text.trim(),
+                                    hargaDasar: harga,
+                                    deskripsi: ctrlDeskripsi.text.trim(),
+                                    fotoBase64: fotoBase64,
+                                    tersedia: true,
+                                    daftarVarian: varianEdit,
+                                    cabangIds: cabangDipilih.toList(),
+                                    dibuatPada: sekarang,
+                                    diperbaruiPada: sekarang,
+                                  )
+                                : produkLama.salinDengan(
+                                    nama: nama,
+                                    kategori: ctrlKategori.text.trim().isEmpty
+                                        ? 'Menu Utama'
+                                        : ctrlKategori.text.trim(),
+                                    hargaDasar: harga,
+                                    deskripsi: ctrlDeskripsi.text.trim(),
+                                    fotoBase64: fotoBase64,
+                                    hapusFoto: fotoBase64 == null,
+                                    daftarVarian: varianEdit,
+                                    cabangIds: cabangDipilih.toList(),
+                                    diperbaruiPada: sekarang,
+                                  );
 
-                    final res = await LayananToko.instansi.simpanProduk(produk);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (!mounted) return;
-                    _pesan(res.pesan);
-                    await _muatData();
-                  },
-                  child: const Text('Simpan Produk'),
+                            final res =
+                                await LayananToko.instansi.simpanProduk(produk);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (!mounted) return;
+                            _pesan(res.pesan);
+                            await _muatData();
+                          } catch (_) {
+                            if (ctx.mounted) {
+                              setModal(() => sedangSimpan = false);
+                            }
+                          }
+                        },
+                  child: sedangSimpan
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Simpan Produk'),
                 ),
                 if (produkLama != null) ...[
                   const SizedBox(height: 10),
@@ -528,125 +590,287 @@ class _HalamanProdukState extends State<HalamanProduk> {
     );
   }
 
-  Future<GrupVarian?> _dialogTambahGrupVarian() async {
-    final ctrlGrup = TextEditingController();
+  Future<GrupVarian?> _dialogTambahGrupVarian({GrupVarian? grupLama}) async {
+    final ctrlGrup = TextEditingController(text: grupLama?.namaGrup ?? '');
     final ctrlOpsi = TextEditingController();
-    final ctrlHargaOpsi = TextEditingController(text: '0');
-    bool pilihBanyak = false;
-    bool wajib = false;
-    final daftarOpsi = <OpsiVarian>[];
+    final ctrlHargaOpsi = TextEditingController();
+    bool pilihBanyak = grupLama?.pilihBanyak ?? false;
+    bool wajib = grupLama?.wajib ?? false;
+    final daftarOpsi = List<OpsiVarian>.from(grupLama?.daftarOpsi ?? const []);
+    String? errorVarian;
 
-    return showDialog<GrupVarian>(
+    return showModalBottomSheet<GrupVarian>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          title: const Text('Tambah Grup Varian'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: ctrlGrup,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Grup *',
-                    hintText: 'Contoh: Suhu / Ukuran / Topping',
+        builder: (ctx, setModal) {
+          void tambahOpsiSekarang() {
+            final nama = ctrlOpsi.text.trim();
+            if (nama.isEmpty) {
+              setModal(() => errorVarian = 'Isi nama opsi terlebih dahulu.');
+              return;
+            }
+            final tambah = int.tryParse(
+                  ctrlHargaOpsi.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                ) ??
+                0;
+            setModal(() {
+              daftarOpsi.add(OpsiVarian(nama: nama, tambahanHarga: tambah));
+              ctrlOpsi.clear();
+              ctrlHargaOpsi.clear();
+              errorVarian = null;
+            });
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    grupLama == null
+                        ? 'Tambah Pilihan Varian'
+                        : 'Edit Pilihan Varian',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Wajib Dipilih'),
-                  value: wajib,
-                  onChanged: (v) => setModal(() => wajib = v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Bisa Pilih Banyak'),
-                  value: pilihBanyak,
-                  onChanged: (v) => setModal(() => pilihBanyak = v),
-                ),
-                const Divider(),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: ctrlOpsi,
-                        decoration: const InputDecoration(
-                          labelText: 'Nama Opsi',
-                          hintText: 'Dingin',
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Pilih template cepat di bawah atau ketik sendiri sesuai menu Anda.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final tpl in const [
+                        (
+                          nama: 'Suhu',
+                          wajib: true,
+                          banyak: false,
+                          opsi: ['Panas', 'Dingin'],
+                        ),
+                        (
+                          nama: 'Ukuran',
+                          wajib: true,
+                          banyak: false,
+                          opsi: ['Regular', 'Large'],
+                        ),
+                        (
+                          nama: 'Level Pedas',
+                          wajib: false,
+                          banyak: false,
+                          opsi: ['Tidak Pedas', 'Sedang', 'Pedas'],
+                        ),
+                        (
+                          nama: 'Topping',
+                          wajib: false,
+                          banyak: true,
+                          opsi: ['Keju', 'Coklat'],
+                        ),
+                      ])
+                        ActionChip(
+                          label: Text(tpl.nama),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setModal(() {
+                              ctrlGrup.text = tpl.nama;
+                              wajib = tpl.wajib;
+                              pilihBanyak = tpl.banyak;
+                              daftarOpsi
+                                ..clear()
+                                ..addAll(
+                                  tpl.opsi.map(
+                                    (o) => OpsiVarian(nama: o),
+                                  ),
+                                );
+                              errorVarian = null;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: ctrlGrup,
+                    textCapitalization: TextCapitalization.words,
+                    onChanged: (_) {
+                      if (errorVarian != null) {
+                        setModal(() => errorVarian = null);
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Jenis Varian *',
+                      hintText: 'Contoh: Suhu, Ukuran, Rasa, Topping',
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Pelanggan wajib memilih?'),
+                    subtitle: const Text(
+                      'Jika aktif, kasir wajib pilih minimal 1 pilihan',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: wajib,
+                    onChanged: (v) => setModal(() => wajib = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Boleh pilih lebih dari satu?'),
+                    subtitle: const Text(
+                      'Cocok untuk topping atau tambahan',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: pilihBanyak,
+                    onChanged: (v) => setModal(() => pilihBanyak = v),
+                  ),
+                  const Divider(height: 20),
+                  const Text(
+                    'Isi Pilihan yang Tersedia',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: ctrlOpsi,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => tambahOpsiSekarang(),
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Pilihan',
+                            hintText: 'Misal: Dingin / Large',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: ctrlHargaOpsi,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FormatterRupiah()],
+                          decoration: const InputDecoration(
+                            labelText: '+Harga',
+                            hintText: '0 = gratis',
+                            prefixText: 'Rp ',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: tambahOpsiSekarang,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 44),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Tambahkan Pilihan'),
+                  ),
+                  if (daftarOpsi.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: List.generate(daftarOpsi.length, (i) {
+                        final o = daftarOpsi[i];
+                        return Chip(
+                          label: Text(
+                            o.tambahanHarga > 0
+                                ? '${o.nama} (+${UtilKeamanan.formatRupiah(o.tambahanHarga)})'
+                                : o.nama,
+                          ),
+                          onDeleted: () =>
+                              setModal(() => daftarOpsi.removeAt(i)),
+                        );
+                      }),
+                    ),
+                  ],
+                  if (errorVarian != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TemaAplikasi.merahBahaya.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        errorVarian!,
+                        style: const TextStyle(
+                          color: TemaAplikasi.merahBahaya,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: ctrlHargaOpsi,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: '+Rp'),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () {
-                        final nama = ctrlOpsi.text.trim();
-                        if (nama.isEmpty) return;
-                        final tambah = int.tryParse(ctrlHargaOpsi.text) ?? 0;
-                        setModal(() {
-                          daftarOpsi.add(
-                            OpsiVarian(nama: nama, tambahanHarga: tambah),
-                          );
-                          ctrlOpsi.clear();
-                          ctrlHargaOpsi.text = '0';
-                        });
-                      },
-                      icon: const Icon(
-                        Icons.add_circle_rounded,
-                        color: TemaAplikasi.biruUtama,
-                      ),
-                    ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: List.generate(daftarOpsi.length, (i) {
-                    final o = daftarOpsi[i];
-                    return Chip(
-                      label: Text(
-                        o.tambahanHarga > 0
-                            ? '${o.nama} (+${o.tambahanHarga})'
-                            : o.nama,
-                      ),
-                      onDeleted: () => setModal(() => daftarOpsi.removeAt(i)),
-                    );
-                  }),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (ctrlGrup.text.trim().isEmpty || daftarOpsi.isEmpty) return;
-                Navigator.pop(
-                  ctx,
-                  GrupVarian(
-                    namaGrup: ctrlGrup.text.trim(),
-                    pilihBanyak: pilihBanyak,
-                    wajib: wajib,
-                    daftarOpsi: daftarOpsi,
+                  const SizedBox(height: 18),
+                  ElevatedButton(
+                    onPressed: () {
+                      final namaGrup = ctrlGrup.text.trim();
+                      if (namaGrup.isEmpty) {
+                        setModal(
+                          () => errorVarian = 'Nama grup varian wajib diisi.',
+                        );
+                        return;
+                      }
+                      // Jika pengguna sudah mengetik opsi di kolom tapi lupa tekan "+ Tambah",
+                      // langsung masukkan otomatis agar tidak gagal diam-diam.
+                      final sisaOpsi = ctrlOpsi.text.trim();
+                      if (sisaOpsi.isNotEmpty) {
+                        final tambah = int.tryParse(
+                              ctrlHargaOpsi.text
+                                  .replaceAll(RegExp(r'[^0-9]'), ''),
+                            ) ??
+                            0;
+                        daftarOpsi.add(
+                          OpsiVarian(nama: sisaOpsi, tambahanHarga: tambah),
+                        );
+                        ctrlOpsi.clear();
+                        ctrlHargaOpsi.clear();
+                      }
+                      if (daftarOpsi.isEmpty) {
+                        setModal(
+                          () => errorVarian =
+                              'Tambahkan minimal 1 opsi varian terlebih dahulu.',
+                        );
+                        return;
+                      }
+                      Navigator.pop(
+                        ctx,
+                        GrupVarian(
+                          namaGrup: namaGrup,
+                          pilihBanyak: pilihBanyak,
+                          wajib: wajib,
+                          daftarOpsi: daftarOpsi,
+                        ),
+                      );
+                    },
+                    child: const Text('Simpan Grup Varian'),
                   ),
-                );
-              },
-              child: const Text('Tambahkan'),
+                ],
+              ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -693,9 +917,7 @@ class _HalamanProdukState extends State<HalamanProduk> {
   }
 
   void _pesan(String teks) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(teks), behavior: SnackBarBehavior.floating),
-    );
+    NotifikasiPopup.tampilkan(context, teks);
   }
 
   @override
@@ -705,9 +927,7 @@ class _HalamanProdukState extends State<HalamanProduk> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.modeStaffHanyaStatus
-              ? 'Status Produk'
-              : 'Kelola Produk • ${widget.brand.nama}',
+          widget.modeStaffHanyaStatus ? 'Status Produk' : 'Kelola Produk',
         ),
       ),
       floatingActionButton: widget.modeStaffHanyaStatus
@@ -723,6 +943,14 @@ class _HalamanProdukState extends State<HalamanProduk> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: BannerKonteksToko(
+                    namaBrand: widget.brand.nama,
+                    namaCabang: widget.cabangAktif.nama,
+                    margin: const EdgeInsets.only(bottom: 6),
+                  ),
+                ),
                 if (_daftarProduk.isNotEmpty)
                   Container(
                     width: double.infinity,

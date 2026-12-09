@@ -7,7 +7,7 @@ import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
 
-/// Tab Akun sisi Staff: Profil, Sinkronisasi, Printer, Tema, Akhiri Shift, & Logout.
+/// Tab Akun sisi Staff: Profil, Sinkronisasi, Tema, Akhiri Shift, & Logout.
 class TabAkunStaff extends StatelessWidget {
   const TabAkunStaff({
     super.key,
@@ -19,7 +19,6 @@ class TabAkunStaff extends StatelessWidget {
     required this.jumlahPendingSync,
     required this.terakhirSync,
     required this.saatSinkronisasi,
-    required this.saatBukaPrinter,
     required this.saatAkhiriShift,
     required this.saatLogout,
   });
@@ -32,7 +31,6 @@ class TabAkunStaff extends StatelessWidget {
   final int jumlahPendingSync;
   final String? terakhirSync;
   final VoidCallback saatSinkronisasi;
-  final VoidCallback saatBukaPrinter;
   final VoidCallback saatAkhiriShift;
   final VoidCallback saatLogout;
 
@@ -117,6 +115,8 @@ class TabAkunStaff extends StatelessWidget {
                         children: [
                           Text(
                             namaKasir,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w800,
@@ -125,11 +125,15 @@ class TabAkunStaff extends StatelessWidget {
                           if (emailKasir.isNotEmpty)
                             Text(
                               emailKasir,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 12.5),
                             ),
                           const SizedBox(height: 3),
                           Text(
                             '${brand.nama} • ${cabang.nama}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12.5,
                               color: TemaAplikasi.biruUtama,
@@ -168,13 +172,6 @@ class TabAkunStaff extends StatelessWidget {
                         onPressed: saatSinkronisasi,
                         child: const Text('Sinkronkan'),
                       ),
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.print_outlined),
-                      title: const Text('Printer Bluetooth'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: saatBukaPrinter,
                     ),
                     const Divider(height: 1),
                     ListTile(

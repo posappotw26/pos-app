@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS public.diskon (
   tipe text NOT NULL DEFAULT 'persen',
   nilai integer NOT NULL DEFAULT 0,
   minimal_belanja integer NOT NULL DEFAULT 0,
+  maksimal_potongan integer NOT NULL DEFAULT 0,
   aktif boolean NOT NULL DEFAULT true,
   status text NOT NULL DEFAULT 'aktif',
   cabang_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -345,7 +346,6 @@ AS $$
 DECLARE
   v_cabang public.cabang%ROWTYPE;
   v_brand public.brand%ROWTYPE;
-  v_owner public.profil_owner%ROWTYPE;
 BEGIN
   SELECT * INTO v_cabang
   FROM public.cabang
@@ -358,7 +358,6 @@ BEGIN
   END IF;
 
   SELECT * INTO v_brand FROM public.brand WHERE id = v_cabang.brand_id;
-  SELECT * INTO v_owner FROM public.profil_owner WHERE id = v_cabang.owner_id;
 
   INSERT INTO public.perangkat_cabang (id, cabang_id, owner_id, aktif, logout_paksa, terakhir_aktif)
   VALUES (p_perangkat_id, v_cabang.id, v_cabang.owner_id, true, false, now())
@@ -371,8 +370,7 @@ BEGIN
   RETURN jsonb_build_object(
     'brand', to_jsonb(v_brand),
     'cabang', to_jsonb(v_cabang),
-    'owner_id', v_owner.id,
-    'super_pin_hash', v_owner.pin_hash,
+    'owner_id', v_cabang.owner_id,
     'produk', COALESCE((SELECT jsonb_agg(to_jsonb(p)) FROM public.produk p WHERE p.brand_id = v_brand.id AND p.status = 'aktif'), '[]'::jsonb),
     'karyawan', COALESCE((SELECT jsonb_agg(to_jsonb(k)) FROM public.karyawan k WHERE k.cabang_id = v_cabang.id AND k.status != 'dihapus'), '[]'::jsonb),
     'diskon', COALESCE((SELECT jsonb_agg(to_jsonb(d)) FROM public.diskon d WHERE d.brand_id = v_brand.id AND d.status = 'aktif'), '[]'::jsonb),
@@ -395,7 +393,6 @@ AS $$
 DECLARE
   v_cabang public.cabang%ROWTYPE;
   v_brand public.brand%ROWTYPE;
-  v_owner public.profil_owner%ROWTYPE;
   v_logout_paksa boolean := false;
 BEGIN
   SELECT * INTO v_cabang FROM public.cabang WHERE id = p_cabang_id;
@@ -414,7 +411,6 @@ BEGIN
   UPDATE public.perangkat_cabang SET terakhir_aktif = now() WHERE id = p_perangkat_id;
 
   SELECT * INTO v_brand FROM public.brand WHERE id = v_cabang.brand_id;
-  SELECT * INTO v_owner FROM public.profil_owner WHERE id = v_cabang.owner_id;
 
   RETURN jsonb_build_object(
     'status', v_cabang.status,
@@ -423,8 +419,7 @@ BEGIN
     'logout_paksa', false,
     'brand', to_jsonb(v_brand),
     'cabang', to_jsonb(v_cabang),
-    'owner_id', v_owner.id,
-    'super_pin_hash', v_owner.pin_hash,
+    'owner_id', v_cabang.owner_id,
     'produk', COALESCE((SELECT jsonb_agg(to_jsonb(p)) FROM public.produk p WHERE p.brand_id = v_brand.id AND p.status = 'aktif'), '[]'::jsonb),
     'karyawan', COALESCE((SELECT jsonb_agg(to_jsonb(k)) FROM public.karyawan k WHERE k.cabang_id = v_cabang.id AND k.status != 'dihapus'), '[]'::jsonb),
     'diskon', COALESCE((SELECT jsonb_agg(to_jsonb(d)) FROM public.diskon d WHERE d.brand_id = v_brand.id AND d.status = 'aktif'), '[]'::jsonb),
@@ -510,34 +505,46 @@ END;
 $$;
 
 -- E. Fitur darurat "Minta Kode" dari HP Kasir ke notifikasi Owner
+-- Memverifikasi Nama Karyawan + PIN 4 digit terlebih dahulu sebelum membuat notifikasi Owner.
 CREATE OR REPLACE FUNCTION public.minta_kode_cabang(
   p_cabang_id uuid,
-  p_email_karyawan text
+  p_nama_karyawan text,
+  p_pin text
 )
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_cabang public.cabang%ROWTYPE;
   v_karyawan public.karyawan%ROWTYPE;
 BEGIN
-  IF p_cabang_id IS NOT NULL THEN
-    SELECT * INTO v_cabang FROM public.cabang WHERE id = p_cabang_id AND status != 'dihapus';
+  IF p_nama_karyawan IS NULL OR TRIM(p_nama_karyawan) = '' OR p_pin IS NULL OR LENGTH(TRIM(p_pin)) != 4 THEN
+    RAISE EXCEPTION 'Nama dan PIN 4 digit karyawan wajib diisi';
   END IF;
 
-  IF v_cabang.id IS NULL AND p_email_karyawan IS NOT NULL AND TRIM(p_email_karyawan) != '' THEN
-    SELECT * INTO v_karyawan FROM public.karyawan
-    WHERE LOWER(email) = LOWER(TRIM(p_email_karyawan)) AND status != 'dihapus'
-    LIMIT 1;
-    IF FOUND THEN
-      SELECT * INTO v_cabang FROM public.cabang WHERE id = v_karyawan.cabang_id;
-    END IF;
+  SELECT k.* INTO v_karyawan
+  FROM public.karyawan k
+  WHERE LOWER(TRIM(k.nama)) = LOWER(TRIM(p_nama_karyawan))
+    AND k.status = 'aktif'
+    AND (p_cabang_id IS NULL OR k.cabang_id = p_cabang_id)
+    AND k.pin_hash = encode(
+      digest(('pos_app_pin_v1:' || k.cabang_id::text || ':' || TRIM(p_pin))::bytea, 'sha256'),
+      'hex'
+    )
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Nama atau PIN karyawan tidak cocok';
   END IF;
 
-  IF v_cabang.id IS NULL THEN
-    RAISE EXCEPTION 'Cabang atau email karyawan tidak ditemukan';
+  SELECT * INTO v_cabang
+  FROM public.cabang
+  WHERE id = v_karyawan.cabang_id AND status != 'dihapus';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Cabang tidak ditemukan atau sudah dihapus';
   END IF;
 
   INSERT INTO public.notifikasi (id, owner_id, brand_id, cabang_id, target_peran, judul, pesan, tipe)
@@ -548,7 +555,9 @@ BEGIN
     v_cabang.id,
     'owner',
     'Permintaan Kode Cabang',
-    'Perangkat kasir di ' || v_cabang.nama || ' meminta Kode Cabang.',
+    v_karyawan.nama ||
+      CASE WHEN COALESCE(TRIM(v_karyawan.email), '') != '' THEN ' (' || TRIM(v_karyawan.email) || ')' ELSE '' END ||
+      ' meminta Kode Cabang ' || v_cabang.nama || '.',
     'minta_kode'
   );
 
@@ -587,5 +596,5 @@ GRANT EXECUTE ON FUNCTION public.masuk_dengan_kode_cabang(text, text) TO anon, a
 GRANT EXECUTE ON FUNCTION public.staff_cek_status_cabang(uuid, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.staff_simpan_transaksi(uuid, text, jsonb) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.staff_ubah_ketersediaan_produk(uuid, text, uuid, boolean) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.minta_kode_cabang(uuid, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.minta_kode_cabang(uuid, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cek_kode_layar_pelanggan(text) TO anon, authenticated;

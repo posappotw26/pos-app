@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../backend/layanan/layanan_struk.dart';
 import '../../backend/layanan/layanan_toko.dart';
 import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_pengaturan.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../komponen/pratinjau_struk.dart';
 
 /// Halaman Pengaturan Struk & Printer Thermal Bluetooth (dilengkapi Live Preview).
@@ -29,9 +32,11 @@ class HalamanStruk extends StatefulWidget {
 
 class _HalamanStrukState extends State<HalamanStruk> {
   final TextEditingController _ctrlFooter = TextEditingController();
-  final TextEditingController _ctrlPrinter = TextEditingController();
   PengaturanStruk? _pengaturan;
   bool _memuat = true;
+  bool _sedangScan = false;
+  bool _sedangTestPrint = false;
+  bool _sedangHubung = false;
 
   @override
   void initState() {
@@ -42,7 +47,6 @@ class _HalamanStrukState extends State<HalamanStruk> {
   @override
   void dispose() {
     _ctrlFooter.dispose();
-    _ctrlPrinter.dispose();
     super.dispose();
   }
 
@@ -53,40 +57,133 @@ class _HalamanStrukState extends State<HalamanStruk> {
     );
     if (!mounted) return;
     _ctrlFooter.text = data.pesanFooter;
-    _ctrlPrinter.text = data.namaPrinterTerakhir;
     setState(() {
       _pengaturan = data;
       _memuat = false;
     });
   }
 
-  Future<void> _simpan() async {
+  String get _namaPrinterTampil =>
+      LayananStruk.instansi.ekstrakNamaPrinter(
+        _pengaturan?.namaPrinterTerakhir ?? '',
+      );
+
+  Future<void> _simpan(
+    PengaturanStruk? dengan,
+  ) async {
     final p = _pengaturan;
     if (p == null) return;
-    final terbaru = p.salinDengan(
+    final terbaru = (dengan ?? p).salinDengan(
       pesanFooter: _ctrlFooter.text.trim(),
-      namaPrinterTerakhir: _ctrlPrinter.text.trim(),
     );
     final res = await LayananToko.instansi.simpanPengaturanStruk(terbaru);
     if (!mounted) return;
     setState(() => _pengaturan = terbaru);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(res.pesan), behavior: SnackBarBehavior.floating),
+    NotifikasiPopup.tampilkan(context, res.pesan);
+  }
+
+  /// Scan printer Bluetooth asli: minta izin, lalu tampilkan daftar perangkat
+  /// yang sudah di-pair di Android untuk dipilih & disambungkan.
+  Future<void> _scanPrinter() async {
+    if (_sedangScan) return;
+    setState(() => _sedangScan = true);
+
+    final daftar = await LayananStruk.instansi.ambilDaftarPrinterPaired();
+    if (!mounted) return;
+    setState(() => _sedangScan = false);
+
+    if (daftar.isEmpty) {
+      NotifikasiPopup.tampilkan(
+        context,
+        'Tidak menemukan printer. Pastikan Bluetooth HP aktif, izin "Perangkat Sekitar" diberikan, dan printer sudah di-pair di Pengaturan Bluetooth Android.',
+        tipe: TipePopup.peringatan,
+      );
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Pilih Printer Bluetooth',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Hanya menampilkan perangkat yang sudah di-pair di Bluetooth Android.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final info in daftar)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.print_rounded,
+                          color: TemaAplikasi.biruUtama,
+                        ),
+                        title: Text(
+                          info.name,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(info.macAdress),
+                        onTap: () => _pilihPrinter(
+                          '${info.name}|${info.macAdress}',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  void _testPrint() {
-    final nama = _ctrlPrinter.text.trim().isEmpty
-        ? 'Printer Thermal Bluetooth'
-        : _ctrlPrinter.text.trim();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Test Print (${_pengaturan?.ukuranKertas ?? "58mm"}) dikirim ke $nama.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
+  Future<void> _pilihPrinter(String nilaiPrinter) async {
+    Navigator.of(context).pop(); // tutup sheet daftar
+    setState(() => _sedangHubung = true);
+    final mac = LayananStruk.instansi.ekstrakMacPrinter(nilaiPrinter);
+    final hasil = mac != null
+        ? await LayananStruk.instansi.sambungkanPrinter(mac)
+        : (sukses: false, pesan: 'Alamat printer tidak valid.');
+    if (!mounted) return;
+    setState(() => _sedangHubung = false);
+
+    if (!hasil.sukses) {
+      NotifikasiPopup.tampilkan(context, hasil.pesan);
+      return;
+    }
+
+    setState(() {
+      _pengaturan = _pengaturan!.salinDengan(
+        namaPrinterTerakhir: nilaiPrinter,
+      );
+    });
+    await _simpan(null);
+  }
+
+  Future<void> _testPrint() async {
+    if (_sedangTestPrint) return;
+    setState(() => _sedangTestPrint = true);
+    final hasil = await LayananStruk.instansi.cetakTestPrint(
+      pengaturan: _pengaturan!,
+      namaBrand: widget.brand.nama,
+      cabang: widget.cabang,
     );
+    if (!mounted) return;
+    setState(() => _sedangTestPrint = false);
+    NotifikasiPopup.tampilkan(context, hasil.pesan);
   }
 
   @override
@@ -98,7 +195,7 @@ class _HalamanStrukState extends State<HalamanStruk> {
         title: Text(
           widget.modeStaffHanyaPrinter
               ? 'Printer Bluetooth'
-              : 'Struk & Cetak • ${widget.cabang.nama}',
+              : 'Kelola Struk & Cetak',
         ),
       ),
       body: _memuat || p == null
@@ -106,6 +203,10 @@ class _HalamanStrukState extends State<HalamanStruk> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                BannerKonteksToko(
+                  namaBrand: widget.brand.nama,
+                  namaCabang: widget.cabang.nama,
+                ),
                 // Pengaturan Printer Thermal Bluetooth
                 KartuKontainer(
                   anak: Column(
@@ -119,12 +220,56 @@ class _HalamanStrukState extends State<HalamanStruk> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      TextField(
-                        controller: _ctrlPrinter,
-                        decoration: const InputDecoration(
-                          labelText: 'Nama / Alamat Printer Bluetooth',
-                          hintText: 'Misal: RPP02N / Epson TM-T82',
-                          prefixIcon: Icon(Icons.bluetooth_rounded),
+
+                      // Status printer terpilih
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: _namaPrinterTampil.isNotEmpty
+                              ? TemaAplikasi.hijauSukses.withValues(alpha: 0.08)
+                              : TemaAplikasi.oranyePeringatan
+                                  .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _namaPrinterTampil.isNotEmpty
+                                ? TemaAplikasi.hijauSukses
+                                : TemaAplikasi.oranyePeringatan,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _namaPrinterTampil.isNotEmpty
+                                  ? Icons.bluetooth_connected_rounded
+                                  : Icons.bluetooth_disabled_rounded,
+                              color: _namaPrinterTampil.isNotEmpty
+                                  ? TemaAplikasi.hijauSukses
+                                  : TemaAplikasi.oranyePeringatan,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _namaPrinterTampil.isNotEmpty
+                                        ? _namaPrinterTampil
+                                        : 'Belum ada printer tersambung',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (_namaPrinterTampil.isNotEmpty)
+                                    Text(
+                                      LayananStruk.instansi.ekstrakMacPrinter(
+                                        _pengaturan!.namaPrinterTerakhir,
+                                      ) ?? '',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -132,26 +277,37 @@ class _HalamanStrukState extends State<HalamanStruk> {
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () {
-                                _ctrlPrinter.text = 'Thermal Printer 58mm (Paired)';
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Pastikan Bluetooth HP aktif & printer sudah di-pair di pengaturan Android.',
-                                    ),
-                                    behavior: SnackBarBehavior.floating,
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.bluetooth_searching),
-                              label: const Text('Scan Printer'),
+                              onPressed:
+                                  (_sedangScan || _sedangHubung) ? null : _scanPrinter,
+                              icon: _sedangScan || _sedangHubung
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.bluetooth_searching),
+                              label: Text(
+                                _sedangHubung
+                                    ? 'Menyambung...'
+                                    : 'Scan & Pilih Printer',
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: ElevatedButton.icon(
-                              onPressed: _testPrint,
-                              icon: const Icon(Icons.print_rounded),
+                              onPressed: _sedangTestPrint ? null : _testPrint,
+                              icon: _sedangTestPrint
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.print_rounded),
                               label: const Text('Test Print'),
                             ),
                           ),
@@ -294,7 +450,7 @@ class _HalamanStrukState extends State<HalamanStruk> {
 
                 const SizedBox(height: 18),
                 ElevatedButton(
-                  onPressed: _simpan,
+                  onPressed: () => _simpan(null),
                   child: const Text('Simpan Pengaturan'),
                 ),
               ],

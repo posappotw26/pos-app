@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../backend/data/database_lokal.dart';
 import '../../backend/layanan/layanan_toko.dart';
@@ -6,7 +8,9 @@ import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_karyawan.dart';
 import '../../config/config_aplikasi.dart';
 import '../../config/tema_aplikasi.dart';
+import '../komponen/banner_konteks_toko.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 
 /// Halaman Kelola Karyawan mengikuti Cabang aktif di Header Layer 2.
 /// Kuota per cabang: 3 Slot Aktif (maks 3/3) dan 2 Slot Cuti (maks 2/2).
@@ -27,6 +31,7 @@ class HalamanKaryawan extends StatefulWidget {
 }
 
 class _HalamanKaryawanState extends State<HalamanKaryawan> {
+  static const MethodChannel _kanalEmail = MethodChannel('pos_app/email');
   List<Karyawan> _daftar = [];
   bool _memuat = true;
 
@@ -54,6 +59,8 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
     final ctrlNama = TextEditingController(text: karyawanLama?.nama ?? '');
     final ctrlEmail = TextEditingController(text: karyawanLama?.email ?? '');
     final ctrlPin = TextEditingController();
+    bool sembunyikanPin = true;
+    bool sedangSimpan = false;
     String? errorLokal;
 
     await showModalBottomSheet<void>(
@@ -96,7 +103,7 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
                     labelText: 'Email Karyawan (Opsional)',
-                    hintText: 'Dipakai juga untuk fitur darurat Minta Kode',
+                    hintText: 'Kirim Kode Cabang & PIN ke email ini',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -104,12 +111,21 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
                   controller: ctrlPin,
                   keyboardType: TextInputType.number,
                   maxLength: ConfigAplikasi.panjangPinStaff,
-                  obscureText: true,
+                  obscureText: sembunyikanPin,
                   decoration: InputDecoration(
                     labelText: karyawanLama == null
                         ? 'PIN Pribadi (4 digit angka) *'
                         : 'Reset PIN Baru (kosongkan jika tidak diubah)',
                     counterText: '',
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setModal(() => sembunyikanPin = !sembunyikanPin),
+                      icon: Icon(
+                        sembunyikanPin
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
                   ),
                 ),
                 if (errorLokal != null) ...[
@@ -125,35 +141,72 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
                 ],
                 const SizedBox(height: 16),
                 ElevatedButton(
-                  onPressed: () async {
-                    if (ctrlNama.text.trim().isEmpty) {
-                      setModal(() => errorLokal = 'Nama karyawan wajib diisi.');
-                      return;
-                    }
-                    if (karyawanLama == null && ctrlPin.text.trim().length != 4) {
-                      setModal(() => errorLokal = 'PIN wajib 4 digit angka.');
-                      return;
-                    }
-                    final res = await LayananToko.instansi.simpanKaryawan(
-                      karyawanLama: karyawanLama,
-                      ownerId: widget.ownerId,
-                      brandId: widget.brand.id,
-                      cabangId: widget.cabang.id,
-                      nama: ctrlNama.text,
-                      email: ctrlEmail.text,
-                      pinPolosBaru:
-                          ctrlPin.text.trim().isEmpty ? null : ctrlPin.text.trim(),
-                    );
-                    if (!ctx.mounted) return;
-                    if (!res.sukses) {
-                      setModal(() => errorLokal = res.pesan);
-                      return;
-                    }
-                    Navigator.pop(ctx);
-                    _pesan(res.pesan);
-                    await _muatData();
-                  },
-                  child: const Text('Simpan Karyawan'),
+                  onPressed: sedangSimpan
+                      ? null
+                      : () async {
+                          if (ctrlNama.text.trim().isEmpty) {
+                            setModal(
+                              () => errorLokal = 'Nama karyawan wajib diisi.',
+                            );
+                            return;
+                          }
+                          if (karyawanLama == null &&
+                              ctrlPin.text.trim().length != 4) {
+                            setModal(
+                              () => errorLokal = 'PIN wajib 4 digit angka.',
+                            );
+                            return;
+                          }
+                          setModal(() => sedangSimpan = true);
+                          try {
+                            final emailBersih = ctrlEmail.text.trim();
+                            final pinBaru = ctrlPin.text.trim();
+                            final res =
+                                await LayananToko.instansi.simpanKaryawan(
+                              karyawanLama: karyawanLama,
+                              ownerId: widget.ownerId,
+                              brandId: widget.brand.id,
+                              cabangId: widget.cabang.id,
+                              nama: ctrlNama.text,
+                              email: emailBersih,
+                              pinPolosBaru: pinBaru.isEmpty ? null : pinBaru,
+                            );
+                            if (!ctx.mounted) return;
+                            if (!res.sukses) {
+                              setModal(() {
+                                sedangSimpan = false;
+                                errorLokal = res.pesan;
+                              });
+                              return;
+                            }
+                            Navigator.pop(ctx);
+                            _pesan(res.pesan);
+                            await _muatData();
+
+                            // Jika email karyawan diisi, tawarkan langsung kirim Kode Cabang & PIN ke emailnya.
+                            if (mounted && emailBersih.isNotEmpty) {
+                              await _tawarkanKirimEmail(
+                                email: emailBersih,
+                                namaKaryawan: ctrlNama.text.trim(),
+                                pinPolos: pinBaru.isEmpty ? null : pinBaru,
+                              );
+                            }
+                          } catch (_) {
+                            if (ctx.mounted) {
+                              setModal(() => sedangSimpan = false);
+                            }
+                          }
+                        },
+                  child: sedangSimpan
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Simpan Karyawan'),
                 ),
                 if (karyawanLama != null) ...[
                   const SizedBox(height: 10),
@@ -182,10 +235,132 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
     );
   }
 
-  void _pesan(String teks) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(teks), behavior: SnackBarBehavior.floating),
+  Future<void> _tawarkanKirimEmail({
+    required String email,
+    required String namaKaryawan,
+    String? pinPolos,
+  }) async {
+    final kirim = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kirim Akses ke Email?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Kirim informasi login kasir ke email $email?',
+              style: const TextStyle(fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: TemaAplikasi.biruMuda,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Kode Cabang: ${widget.cabang.kodeCabang}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: TemaAplikasi.biruTua,
+                    ),
+                  ),
+                  if (pinPolos != null && pinPolos.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'PIN Kasir: $pinPolos',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: TemaAplikasi.biruTua,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Nanti Saja'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.send_rounded, size: 18),
+            label: const Text('Kirim Email'),
+          ),
+        ],
+      ),
     );
+
+    if (kirim == true && mounted) {
+      await _kirimEmailAksesKaryawan(
+        email: email,
+        namaKaryawan: namaKaryawan,
+        pinPolos: pinPolos,
+      );
+    }
+  }
+
+  Future<void> _kirimEmailAksesKaryawan({
+    required String email,
+    required String namaKaryawan,
+    String? pinPolos,
+  }) async {
+    final subjek =
+        'Akses Kasir ${ConfigAplikasi.namaAplikasi} - ${widget.brand.nama} (${widget.cabang.nama})';
+    final buffer = StringBuffer()
+      ..writeln('Halo $namaKaryawan,')
+      ..writeln()
+      ..writeln(
+        'Berikut data akses login kasir Anda untuk ${widget.brand.nama} - ${widget.cabang.nama}:',
+      )
+      ..writeln()
+      ..writeln('Kode Cabang : ${widget.cabang.kodeCabang}');
+    if (pinPolos != null && pinPolos.isNotEmpty) {
+      buffer.writeln('PIN Kasir   : $pinPolos');
+    }
+    buffer
+      ..writeln()
+      ..writeln('Cara masuk:')
+      ..writeln('1. Buka aplikasi ${ConfigAplikasi.namaAplikasi}.')
+      ..writeln('2. Pilih "Login dengan Kode Cabang" lalu masukkan Kode Cabang di atas.')
+      ..writeln('3. Geser "Buka Kasir" lalu masukkan 4 digit PIN Kasir Anda.')
+      ..writeln()
+      ..writeln('Harap jaga kerahasiaan PIN Anda.');
+
+    final isi = buffer.toString();
+
+    bool berhasilBukaEmail = false;
+    try {
+      final res = await _kanalEmail.invokeMethod<bool>('kirimEmail', {
+        'tujuan': email,
+        'subjek': subjek,
+        'isi': isi,
+      });
+      berhasilBukaEmail = res == true;
+    } catch (_) {
+      berhasilBukaEmail = false;
+    }
+
+    if (!berhasilBukaEmail) {
+      await SharePlus.instance.share(
+        ShareParams(
+          subject: subjek,
+          text: 'Kepada: $email\n\n$isi',
+        ),
+      );
+    }
+  }
+
+  void _pesan(String teks) {
+    NotifikasiPopup.tampilkan(context, teks);
   }
 
   @override
@@ -194,7 +369,7 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
         _aktif.length >= ConfigAplikasi.batasSlotAktifStaff;
 
     return Scaffold(
-      appBar: AppBar(title: Text('Kelola Karyawan • ${widget.cabang.nama}')),
+      appBar: AppBar(title: const Text('Kelola Karyawan')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: slotAktifPenuh ? null : () => _bukaFormKaryawan(),
         backgroundColor:
@@ -208,27 +383,29 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
+                BannerKonteksToko(
+                  namaBrand: widget.brand.nama,
+                  namaCabang: widget.cabang.nama,
+                ),
                 // Info Kode Cabang & Kuota
                 KartuKontainer(
-                  warnaLatar: TemaAplikasi.biruMuda.withValues(alpha: 0.45),
-                  anak: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  warnaLatar: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF162235)
+                      : TemaAplikasi.biruMuda.withValues(alpha: 0.65),
+                  anak: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Kode Cabang: ${widget.cabang.kodeCabang}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: TemaAplikasi.biruTua,
-                            ),
-                          ),
-                          const Text(
-                            'Bagikan Kode Cabang + PIN pribadi ke karyawan.',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ],
+                      Text(
+                        'Kode Cabang: ${widget.cabang.kodeCabang}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: TemaAplikasi.biruUtama,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Bagikan Kode Cabang + PIN 4 digit pribadi ke karyawan.',
+                        style: TextStyle(fontSize: 12.5),
                       ),
                     ],
                   ),
@@ -256,9 +433,9 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
 
                 const SizedBox(height: 16),
 
-                // Slot Cuti (maks 2/2)
+                // Karyawan Nonaktif (maks 2/2)
                 Text(
-                  'Slot Cuti (${_cuti.length}/${ConfigAplikasi.batasSlotCutiStaff})',
+                  'Karyawan Nonaktif (${_cuti.length}/${ConfigAplikasi.batasSlotCutiStaff})',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
@@ -268,7 +445,7 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
                 if (_cuti.isEmpty)
                   const KartuKontainer(
                     anak: Text(
-                      'Tidak ada karyawan berstatus Cuti. PIN karyawan cuti otomatis dinonaktifkan sementara.',
+                      'Tidak ada karyawan nonaktif. PIN karyawan nonaktif otomatis dinonaktifkan sementara.',
                     ),
                   )
                 else
@@ -306,6 +483,8 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
               children: [
                 Text(
                   k.nama,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 15,
@@ -313,11 +492,26 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
                 ),
                 Text(
                   k.email.isNotEmpty ? k.email : 'Tanpa email',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5),
                 ),
               ],
             ),
           ),
+          if (k.email.isNotEmpty)
+            IconButton(
+              onPressed: () => _kirimEmailAksesKaryawan(
+                email: k.email,
+                namaKaryawan: k.nama,
+              ),
+              tooltip: 'Kirim Kode Cabang ke Email',
+              icon: const Icon(
+                Icons.mail_outline_rounded,
+                color: TemaAplikasi.biruUtama,
+                size: 21,
+              ),
+            ),
           OutlinedButton(
             onPressed: () async {
               final target = k.aktif ? 'cuti' : 'aktif';
@@ -330,7 +524,7 @@ class _HalamanKaryawanState extends State<HalamanKaryawan> {
               minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 10),
             ),
-            child: Text(k.aktif ? 'Pindah Cuti' : 'Aktifkan'),
+            child: Text(k.aktif ? 'Nonaktifkan' : 'Aktifkan'),
           ),
         ],
       ),

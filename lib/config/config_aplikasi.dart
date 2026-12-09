@@ -4,7 +4,15 @@ class ConfigAplikasi {
   ConfigAplikasi._();
 
   // Identitas aplikasi
-  static const String namaAplikasi = 'POS App';
+  static const String namaAplikasi = 'OPOS';
+  static const String taglineAplikasi = 'Point of Sale by OTW Computer Gusaha';
+  static const String logoTemaTerang =
+      'assets/image/Gemini_Generated_Image_8s1k6p8s1k6p8s1k.png';
+  static const String logoTemaGelap =
+      'assets/image/Gemini_Generated_Image_igodkoigodkoigod.png';
+  static const String polaLatarAplikasi = 'assets/image/i-like-food.svg';
+  static String logoUntukTema(bool temaGelap) =>
+      temaGelap ? logoTemaGelap : logoTemaTerang;
   static const String versiAplikasi = '1.0.0';
 
   // Kredensial publik Supabase (sesuai docs/SETUP_SUPABASE.md)

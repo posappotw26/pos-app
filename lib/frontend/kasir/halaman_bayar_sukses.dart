@@ -1,15 +1,14 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 
 import '../../backend/layanan/layanan_mirror.dart';
+import '../../backend/layanan/layanan_struk.dart';
 import '../../backend/layanan/util_keamanan.dart';
 import '../../backend/model/model_brand.dart';
 import '../../backend/model/model_pengaturan.dart';
 import '../../backend/model/model_transaksi.dart';
 import '../../config/tema_aplikasi.dart';
 import '../komponen/kartu_kontainer.dart';
+import '../komponen/notifikasi_popup.dart';
 import '../komponen/pratinjau_struk.dart';
 
 /// Layar Pembayaran Berhasil: status lunas, total & kembalian, Cetak Struk, Kirim Struk, Transaksi Baru.
@@ -59,51 +58,43 @@ class _HalamanBayarSuksesState extends State<HalamanBayarSukses> {
         ),
       );
     });
+
+    // Auto-Print langsung ke printer Bluetooth jika diaktifkan di Pengaturan Struk.
+    if (widget.pengaturanStruk.autoPrint) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _cetakStruk();
+      });
+    }
   }
 
   Future<void> _cetakStruk() async {
-    final namaPrinter = widget.pengaturanStruk.namaPrinterTerakhir;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          namaPrinter.isNotEmpty
-              ? 'Mengirim struk ${widget.transaksi.nomorStruk} (${widget.pengaturanStruk.ukuranKertas}) ke printer "$namaPrinter"...'
-              : 'Struk ${widget.transaksi.nomorStruk} siap dicetak (${widget.pengaturanStruk.ukuranKertas}). Hubungkan printer Bluetooth di Pengaturan Struk.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    if (_sedangProses) return;
+    setState(() => _sedangProses = true);
+    try {
+      final hasil = await LayananStruk.instansi.cetakStrukTransaksi(
+        transaksi: widget.transaksi,
+        pengaturan: widget.pengaturanStruk,
+        namaBrand: widget.brand.nama,
+        cabang: widget.cabang,
+      );
+      if (!mounted) return;
+      NotifikasiPopup.tampilkan(context, hasil.pesan);
+    } finally {
+      if (mounted) setState(() => _sedangProses = false);
+    }
   }
 
   Future<void> _kirimStrukDigital() async {
     if (_sedangProses) return;
     setState(() => _sedangProses = true);
     try {
-      final boundary = _kunciStruk.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
-      if (boundary != null) {
-        final image = await boundary.toImage(pixelRatio: 2.5);
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-        final ukuranKb = ((byteData?.lengthInBytes ?? 0) / 1024).toStringAsFixed(1);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Gambar struk digital ($ukuranKb KB) berhasil dibuat dan siap dibagikan ke WhatsApp.',
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal mengekspor gambar struk: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      final hasil = await LayananStruk.instansi.bagikanStrukGambar(
+        kunciRepaint: _kunciStruk,
+        nomorStruk: widget.transaksi.nomorStruk,
+        namaBrand: widget.brand.nama,
+      );
+      if (!mounted) return;
+      NotifikasiPopup.tampilkan(context, hasil.pesan);
     } finally {
       if (mounted) setState(() => _sedangProses = false);
     }
@@ -185,6 +176,7 @@ class _HalamanBayarSuksesState extends State<HalamanBayarSukses> {
                               ),
                               child: Text(
                                 'Tunai: ${UtilKeamanan.formatRupiah(trx.uangDiterima)}  •  Kembalian: ${UtilKeamanan.formatRupiah(trx.kembalian)}',
+                                textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: TemaAplikasi.biruTua,
@@ -196,14 +188,25 @@ class _HalamanBayarSuksesState extends State<HalamanBayarSukses> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
 
-                    // 3 Tombol Aksi Utama
+                    // Pratinjau Struk Digital tepat di bawah kartu Pembayaran Berhasil
+                    PratinjauStruk(
+                      pengaturan: widget.pengaturanStruk,
+                      namaBrand: widget.brand.nama,
+                      cabang: widget.cabang,
+                      transaksi: trx,
+                      kunciEkspor: _kunciStruk,
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // 3 Tombol Aksi Utama di bawah Struk
                     Row(
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: _cetakStruk,
+                            onPressed: _sedangProses ? null : _cetakStruk,
                             icon: const Icon(Icons.print_outlined, size: 20),
                             label: const Text('Cetak Struk'),
                           ),
@@ -224,17 +227,6 @@ class _HalamanBayarSuksesState extends State<HalamanBayarSukses> {
                       onPressed: () => Navigator.of(context).pop(true),
                       icon: const Icon(Icons.add_shopping_cart_rounded),
                       label: const Text('Transaksi Baru'),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    // Pratinjau Struk Digital
-                    PratinjauStruk(
-                      pengaturan: widget.pengaturanStruk,
-                      namaBrand: widget.brand.nama,
-                      cabang: widget.cabang,
-                      transaksi: trx,
-                      kunciEkspor: _kunciStruk,
                     ),
                   ],
                 ),
